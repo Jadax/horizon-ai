@@ -335,6 +335,21 @@ export async function pickMusic(energyLevel, jobId, brief = {}) {
     const wantedMoods = (brief.moods || []).map((v) => String(v).toLowerCase());
     const wantedGenres = (brief.genres || []).map((v) => String(v).toLowerCase());
     const [bpmLow, bpmHigh] = Array.isArray(brief.bpm) ? brief.bpm.map(Number) : [0, Infinity];
+    // Avoid repeating the exact same bed several videos in a row; a small
+    // penalty keeps variety without forcing a worse mood match.
+    const recentTrackIds = new Set();
+    if (brief.niche) {
+        try {
+            const { data: recent } = await supabase
+                .from("pipeline_logs")
+                .select("music_track_id")
+                .eq("niche", brief.niche)
+                .not("music_track_id", "is", null)
+                .order("created_at", { ascending: false })
+                .limit(6);
+            for (const row of recent || []) if (row.music_track_id) recentTrackIds.add(row.music_track_id);
+        } catch { /* variety is best-effort */ }
+    }
 
     const scored = data.map((track) => {
         const moods = Array.isArray(track.mood_tags) ? track.mood_tags.map((v) => String(v).toLowerCase()) : [];
@@ -359,6 +374,7 @@ export async function pickMusic(energyLevel, jobId, brief = {}) {
           : "");
         const safety = verifyContentIdSafety({ license: pseudoLicense, source: track.source, title: track.title });
         score += safety.safe ? 8 : -100;
+        if (recentTrackIds.has(track.id)) score -= 5;
 
         return { track, score: score + Math.random() * 0.25, safe: safety.safe, attribution: safety.attribution };
     });

@@ -10,7 +10,8 @@ import { gradeContent } from "../lib/contentQuality.js";
 import { llmJson } from "../lib/llm.js";
 import { HOOK_TEMPLATES, NICHE_VIRAL_PATTERNS, WPM_BY_NICHE } from "../lib/viralScience.js";
 import { BANNED_WORDS } from "../lib/utils.js";
-import { getCreativeFeedback } from "../lib/creativeFeedback.js";
+import { getCreativeFeedback, getVariationBrief } from "../lib/creativeFeedback.js";
+import { getNicheIntel } from "../lib/nicheIntel.js";
 
 const TITLE_PATTERNS = ["curiosity_gap", "number_stakes", "contrarian_reframe", "direct_consequence", "insider_callout", "formula_curiosity", "formula_negative_assertion", "formula_case_study", "formula_niche_hack", "formula_threat"];
 
@@ -90,7 +91,7 @@ PET:
 ## RETENTION ENGINEERING (THIS IS YOUR PRIMARY GOAL)
 Viewer retention is the #1 factor for the YouTube algorithm. Every line must serve to keep someone watching.
 
-- **THE 2-SECOND HOOK (CRITICAL):** The FIRST sentence must be a pattern interrupt — something that shatters expectation and stops the scroll within 2 seconds. This is not optional. The first words out of your mouth determine whether 50-60% of viewers swipe away permanently. Open with:
+- **THE 2-SECOND HOOK (CRITICAL):** The FIRST sentence must be a pattern interrupt — something that shatters expectation and stops the scroll within 2 seconds. This is not optional. The first words out of your mouth determine whether 50-60% of viewers swipe away permanently. Keep the first spoken sentence <= 14 words (viral Short openings average ~12 words — one tight breath). It must be a statement (75% of breakout openings are statements, not questions) unless a question makes the hook objectively sharper. The on-screen hook_text renders from frame 1, so it must work alone on mute. Open with:
   - A claim that seems impossible ("Nobody survives the Lands Between...")
   - A question that demands an answer ("Why does your brain lie to you every morning?")
   - A statement that challenges common belief ("Investing in real estate is the worst way to build wealth")
@@ -101,6 +102,15 @@ Viewer retention is the #1 factor for the YouTube algorithm. Every line must ser
 - **THE LOOP (for short-form, LOOP_MODE=true):** the script MUST end mid-sentence such that the final words flow grammatically straight back into the first word of the hook. This is the single most powerful retention mechanic available — it unlocks 100%+ replay rates which the algorithm weights heavily. Example: hook = "Nobody survives the Lands Between…" / ending = "…and that is why" → replay reads "…and that is why Nobody survives the Lands Between". Never insert a subscribe/follow line here — it would break the loop's grammar. The loop IS the retention mechanic.
 - **ZENN THREE-BEAT HOOK (narrated/explainer formats — the highest-retention structure measured across top explainer creators):** compress the opening into three quick beats instead of one long sentence. Beat 1, PRESENT MOMENT: drop the viewer straight into the situation in motion ("The temperature in this server room is dropping one degree every minute" — present tense, in-progress, never setup). Beat 2, RUG PULL: the detail that flips what they just pictured ("because the owner just deleted the power bill payment"). Beat 3, SEALED OPEN LOOP: name the stakes/question the rest of the script will resolve, stated as a closed commitment ("and what happens when it hits zero decides whether this company survives"). The whole three beats should land inside the first 4-6 seconds, one short sentence each. This gives the viewer two separate micro-surprises before you've even started the explanation.
 - **SNAP-BACK CLOSE (narrated formats):** the final sentence must snap the topic directly onto the viewer personally — one concrete thing this fact means for THEM, in their life, right now ("…which means the bug you filed this morning is already being sold back to you as a fix"). A close that lands on the viewer outranks any generic summary or moral. If LOOP_MODE=true, fold the snap-back into the loop tail so the replay still lands personally.
+- **STORY ARCHITECTURE — SCQR + TOP-DOWN + SO-WHAT (mandatory, non-negotiable):**
+  - **TOP-DOWN OPENING:** the very first spoken sentence must state the single most surprising takeaway/consequence of the whole video — the "headline" itself, not setup, backstory, or a vague tease. A viewer reading only sentence 1 should already know something wild and want the proof (e.g. "Your brain is hardwired to save trees and let wetlands die.").
+  - **S — SITUATION (first ~3s):** the recognizable present-tense moment/object/action the viewer instantly pictures (second person or concrete scene, no throat-clearing).
+  - **C — COMPLICATION (~3-12s):** the rug-pull fact/detail that breaks their assumption — with a specific number, name, place, or mechanism from the source. This is the reason the video exists.
+  - **Q — QUESTION / STAKES (~6-15s, explicit or unmistakable):** the open question the complication creates ("so how does it actually work?" / "and what does that mean for you?"). Never leave the viewer guessing what the video is trying to answer.
+  - **R — RESOLUTION (~12-end):** explain the concrete mechanism or evidence in 2-3 escalating beats; each beat must add a NEW fact or implication, never recap.
+  - **SO-WHAT (final beat):** explicitly answer "why should I care?" — snap the fact onto the viewer's own body, money, habits, beliefs, or everyday decisions in one sharp line ("which means the next time you ..."). If a fact could be told without the viewer feeling personally implicated, the so-what is missing. The loop close should carry this snap-back.
+  - "story_outline" in the JSON must reflect what is actually in the script.
+- **HOOK SELECTION:** draft at least 5 different first-3-second hooks internally (different archetypes: shocking stat, outcome-first, pattern interrupt, curiosity gap, contrarian). Pick the one that works muted/on text alone and is 100% true to the script. List the 3 best in "hook_candidates" and set "hook_text" to your winner (3-6 words, ALL-CAPS-ready, no hashtags/emoji).
 - **ORIGINAL PERSPECTIVE:** at least one line must go beyond restating what happened and offer an actual take — why it matters, what it reveals, a specific implication, a judgment call. Not a generic editorial aside like "and that's crazy" — a concrete, specific point of view a viewer could disagree with.
 - **SUBSCRIBE CTA (if LOOP_MODE=false):** Fold a single natural subscribe/follow nudge into the final line or the sentence just before it — phrased as part of the narration a real person would say, never a bolted-on "smash that subscribe button." Skip it entirely if the topic's tone makes any self-reference feel forced.
 - **TONE:** write like a sharp, casual friend explaining something interesting out loud, not like a press release or a textbook. Contractions are good ("it's", "you're", "that's"). Read every sentence out loud in your head before finalizing it — if it sounds stiff, formal, or like something a narrator would read off a teleprompter, rewrite it looser.
@@ -179,9 +189,21 @@ that actually plays. Work through these steps:
    actually search for in this niche that are embedded verbatim in the title
    (real search terms from the topic/context, never made-up ones). These
    get merged into the upload tags so the title keywords also rank as tags.
+7. GENERATE 5 title candidates (different patterns/angles) AFTER the script
+   is written; put them in "title_candidates" with a 1-10 "score" on
+   curiosity-for-the-real-hook, accuracy (the script MUST deliver the
+   promise), 30-50 char fit, and specificity. Set "title" to the highest-
+   scoring candidate and "title_pattern" to its pattern. Never pick a more
+   dramatic title the script doesn't fully pay off. If WINNING TITLE
+   STRUCTURES / PERFORMANCE HINT appear below, use them only as tiebreakers
+   when they genuinely fit this specific content.
+8. HASHTAGS: output "hashtags": 3-5 real searchable hashtags in priority
+   order — 1-2 broad niche tags (#science, #history) and 2-3 specific topic
+   tags (#tuberculosis, #biophilia), lowercase, no spaces/punctuation, never
+   #shorts / #viral / #fyp / #trending.
 
 ## VISUAL PLAN RULES
-Create 6-12 entries in narration order. Each query must describe a visible
+Create 6-12 entries in narration order. The first TWO entries must be two distinct, visually striking scenes covering the opening sentence(s) — the edit cuts to the second scene within the first ~3 seconds so something visible changes immediately (viral Shorts median ~2 cuts in the first 7 seconds). Each query must describe a visible
 action, object, place, or emotion from its exact line. Never use filler
 terms such as "aesthetic", "cinematic", "calm", or an unrelated generic
 prop. If the line mentions writing a letter, query a hand writing on paper
@@ -196,22 +218,32 @@ internal, never viewer-facing.
   honestly verified from the supplied topic context.
 - COVERAGE RULE: the 6-12 beats must cover the entire narration in order. A
   beat may be reused only when the same subject/action is still being spoken.
+- TEXT-BEAT RULE: every visual_plan entry also gets an "overlay" field — a
+  1-4 word ALL-CAPS key number or phrase from that line (e.g. "200 MILLISECONDS",
+  "THROAT SENSORS", "3x FASTER") or an empty string if the line has no strong
+  visual keyword. These render as big kinetic text beats at key turns; never
+  duplicate the opening hook_text.
 
 ## RESPOND ONLY WITH JSON:
 {
   "script": "...",
+  "story_outline": {"top_down_claim":"...","situation":"...","complication":"...","question":"...","resolution":"...","so_what":"..."},
   "hook_word": "first word of script",
   "loop_tail": "the final mid-sentence fragment",
-  "hook_text": "a 3-6 word, ALL-CAPS-ready scroll-stopper for the first frame (big bold on-screen headline that must work alone, on mute, within 0.6s — e.g. '$10,000 A DAY' / 'YOUR BRAIN LIES' / 'POV: CAT KINGDOM'. Front-load the payoff or the open loop; never generic like 'WATCH THIS'. If WORD_CLIP_MODE is true, still provide it as a fallback but keep it short)",
+  "hook_style": "one of: shocking_stat | curiosity_gap | outcome_first | pattern_interrupt | contrarian",
+  "hook_candidates": ["3 strongest first-3s hook lines", "candidate 2", "candidate 3"],
+  "hook_text": "3-6 word ALL-CAPS-ready first-frame headline — winner from hook_candidates (works muted, 0.6s, never 'WATCH THIS')",
   "emphasis_words": ["3-6", "words", "that", "carry", "the", "script's", "value"],
-  "title": "the finished title, following the process above",
+  "title_candidates": [{"title":"candidate title","pattern":"curiosity_gap","score":9,"why":"..."}],
+  "title": "the finished title (highest-scoring title_candidate)",
   "title_pattern": "one of: curiosity_gap | number_stakes | contrarian_reframe | direct_consequence | insider_callout | formula_curiosity | formula_negative_assertion | formula_case_study | formula_niche_hack | formula_threat",
   "title_reasoning": "1-2 sentences: which specific hook you pulled from the script, which pattern you used, and why it fits this audience — this is for internal review, never shown to viewers",
   "title_keywords": ["5-8", "keywords", "or", "phrases", "people", "actually", "search", "for", "that", "are", "embedded", "verbatim", "in", "the", "title"],
-  "description": "2-sentence YouTube description that also stays specific to the actual script content, not generic hype",
-  "interactionGuide": "a single short, natural, open question or prompt a real viewer would answer in one line — engineered to seed comments (comment velocity is a top engagement signal). In LANGUAGE, conversational, never spammy ('what would you choose?', 'which one have you tried?'). Empty string if nothing would feel natural for this topic.",
+  "description": "2-sentence YouTube description that stays specific to the actual script content, no generic hype, no hashtags (hashtags are added separately)",
+  "hashtags": ["#broadniche", "#specifictopic", "#anothertopic"],
+  "interactionGuide": "a short pinned-comment prompt (<=100 chars) engineered to start a low-friction argument, choice, or fill-in-the-blank tied to a SPECIFIC fact in this video — answerable in one line; e.g. 'Would you trade a forest for a swamp? Be honest.' No generic 'what do you think?', no emoji, never spammy. Empty string only if truly nothing fits.",
   "tags": ["tag1", "tag2", "tag3", "tag4", "tag5", "tag6", "tag7", "tag8", "tag9", "tag10", "tag11", "tag12", "tag13", "tag14", "tag15"],
-  "visual_plan": [{"line":"exact phrase from the script", "query":"concrete licensed-stock search phrase", "intent":"what viewers see and why it proves the words"}]
+  "visual_plan": [{"line":"exact phrase from the script", "query":"concrete licensed-stock search phrase", "intent":"what viewers see and why it proves the words", "overlay":"1-4 WORD ALL-CAPS KEY NUMBER/PHRASE OR EMPTY"}]
 }`;
 
 export async function writeScript(niche, topic, loreContext, jobId) {
@@ -238,6 +270,8 @@ export async function writeScript(niche, topic, loreContext, jobId) {
   const loopMode = maxSeconds <= 70;
   const titlePatternHint = await getTitlePatternInsight(niche.niche_name).catch(() => null);
   const creativeFeedback = await getCreativeFeedback(niche.niche_name).catch(() => null);
+  const variationBrief = await getVariationBrief(niche.niche_name).catch(() => null);
+  const nicheIntel = await getNicheIntel(niche).catch(() => null);
 
   // Niche-key aliasing: NICHE_VIRAL_PATTERNS keys are Pet/Finance/Gaming/
   // Technology and HOOK_TEMPLATES keys are pet/finance/tech/gaming/news —
@@ -260,7 +294,7 @@ export async function writeScript(niche, topic, loreContext, jobId) {
       : null,
     `TARGET_WORDS_MIN: ${wordsMin}`,
     `TARGET_WORDS_MAX: ${wordsMax}`,
-    `SPOKEN_DENSITY: ${wpm} words per minute target style — write tight and dense. TARGET_WORDS_MIN..MAX above is calibrated to the real TTS speaking rate (~1.7 words/sec), so land inside that range exactly; every dead syllable is a swipe trigger. Short punchy sentences. No filler.`,
+    `SPOKEN_DENSITY: ${wpm} words per minute target style — write tight and dense. TARGET_WORDS_MIN..MAX above is calibrated to the real TTS speaking rate (~2.8 words/sec), so land inside that range exactly; every dead syllable is a swipe trigger. Short punchy sentences. No filler.`,
     // Viral science: hook templates and retention rules
     `VIRAL_HOOK_STRATEGY (${viralPatterns.hookStrategy || "curiosity + emotion"}):`,
     ...hookTemplates.slice(0, 5).map((t, i) => `  ${i + 1}. [${t.pattern}] ${t.template} — Example: "${t.example}"`),
@@ -300,11 +334,15 @@ export async function writeScript(niche, topic, loreContext, jobId) {
     loreContext ? `LORE GROUNDING (paraphrase only): ${JSON.stringify(loreContext)}` : null,
     titlePatternHint,
     creativeFeedback,
+    variationBrief,
+    nicheIntel?.digest
+      ? `TRENDING NICHE INTELLIGENCE (real top YouTube Shorts from the last 30 days — borrow the hook/packaging/angle lessons, NEVER copy their topics or titles verbatim):\n${nicheIntel.digest}`
+      : null,
   ]
     .filter(Boolean)
     .join("\n\n");
 
-  const minWords = Math.max(20, Math.round(wordsMin * 0.9));
+  const minWords = Math.max(20, Math.round(wordsMin * 0.85));
   // Hard ceiling keeps the final TTS duration inside the target window —
   // revision rounds used to only enforce a minimum, so a padded 120-word
   // draft sailed through into a 70-second "40-second" short.
@@ -384,18 +422,54 @@ export async function writeScript(niche, topic, loreContext, jobId) {
     throw new Error("Script generation returned no usable visual plan");
   }
   
+  // Deterministic fallback for kinetic text beats when the writer omits the
+  // overlay field: prefer a concrete number/stakes phrase from the line, else
+  // 2-3 content words. Guarantees beat text overlays actually render.
+  const OVERLAY_STOP = new Set(["that","this","with","from","into","your","their","they","them","then","than","have","has","were","was","are","will","would","could","should","just","like","what","when","where","which","while","about","over","under","after","before","these","those","there","here","been","being","also","very","more","most","some","each","every","only","even","because","straight","similar","ordinary"]);
+  const deriveOverlayText = (line) => {
+    const text = String(line || "");
+    // Only auto-derive a beat overlay for a concrete NUMBER/stakes phrase —
+    // any other auto-derived text just repeats the word-for-word captions
+    // (redundant clutter). Non-numeric beats rely on the writer's own overlay.
+    const num = text.match(/(?:[$€£₹]\s?)?\d[\d,.]*\s?(?:%|percent|million|billion|trillion|thousand|seconds?|minutes?|hours?|days?|years?|miles?|kilometers?|km|meters?|feet|degrees?|x)?/i);
+    if (num && num[0].trim().length >= 2) return num[0].trim().toUpperCase().slice(0, 28);
+    const wordNum = text.match(/\b(?:one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion)\b(?:\s+[a-z]+){0,2}/i);
+    if (wordNum && wordNum[0].trim().length >= 3) return wordNum[0].trim().toUpperCase().slice(0, 28);
+    return null;
+  };
   out.visual_plan = out.visual_plan
     .filter((beat) => beat && typeof beat.query === "string" && typeof beat.line === "string")
     .slice(0, 12)
-    .map((beat) => ({
+    .map((beat, i) => ({
       line: beat.line.slice(0, 180),
       query: beat.query.slice(0, 120),
       intent: String(beat.intent || "Direct visual evidence for the narration").slice(0, 220),
-      overlay: typeof beat.overlay === "string" && beat.overlay.trim() ? beat.overlay.trim().toUpperCase().slice(0, 28) : null,
+      // Beat 1's overlay is intentionally null (the hook_text owns frame 1);
+      // later beats get the writer's overlay or the derived fallback.
+      overlay: typeof beat.overlay === "string" && beat.overlay.trim()
+        ? beat.overlay.trim().toUpperCase().slice(0, 28)
+        : (i === 0 ? null : deriveOverlayText(beat.line)),
     }));
   if (out.visual_plan.length < 4) throw new Error("Visual plan did not contain four valid beats");
   
   out.title_pattern = TITLE_PATTERNS.includes(out.title_pattern) ? out.title_pattern : null;
+  const HOOK_STYLES = ["shocking_stat", "curiosity_gap", "outcome_first", "pattern_interrupt", "contrarian"];
+  out.hook_style = HOOK_STYLES.includes(out.hook_style) ? out.hook_style : "curiosity_gap";
+  out.hook_text = String(out.hook_text || "").replace(/[#*_]/g, "").replace(/\s+/g, " ").trim().slice(0, 48);
+  if (Array.isArray(out.hashtags)) {
+    out.hashtags = [...new Set(out.hashtags
+      .map((h) => `#${String(h).replace(/^#+/, "").replace(/[^a-z0-9_]/gi, "").toLowerCase()}`)
+      .filter((h) => h.length > 3 && !["#shorts", "#viral", "#fyp", "#trending", "#explore"].includes(h)))]
+      .slice(0, 5);
+  } else {
+    out.hashtags = [];
+  }
+  if (!out.hashtags.length) {
+    out.hashtags = [...new Set((out.tags || [])
+      .map((t) => `#${String(t).replace(/[^a-z0-9]/gi, "").toLowerCase()}`)
+      .filter((h) => h.length > 5 && !["#shorts", "#viral", "#fyp", "#trending"].includes(h)))]
+      .slice(0, 3);
+  }
 
   const allFlagged = new Set();
   for (const field of ["script", "title", "description"]) {

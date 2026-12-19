@@ -232,7 +232,7 @@ export async function rankCandidates(candidates, nicheName = null) {
 export async function getTitlePatternInsight(nicheName, minSamplesPerPattern = 2) {
   const { data, error } = await supabase
     .from("pipeline_logs")
-    .select("title_pattern, yt_views, yt_likes, yt_comments")
+    .select("title_pattern, yt_views, yt_likes, yt_comments, yt_avg_view_percentage, yt_ctr")
     .eq("niche", nicheName)
     .not("title_pattern", "is", null)
     .not("yt_views", "is", null)
@@ -241,7 +241,9 @@ export async function getTitlePatternInsight(nicheName, minSamplesPerPattern = 2
 
   const byPattern = {};
   for (const row of data) {
-    const engagement = (row.yt_views || 0) + (row.yt_likes || 0) * 5 + (row.yt_comments || 0) * 10;
+    const retentionBoost = Number(row.yt_avg_view_percentage) > 0 ? Number(row.yt_avg_view_percentage) / 50 : 1;
+    const ctrBoost = Number(row.yt_ctr) > 0 ? Math.min(2, Number(row.yt_ctr) / 5) : 1;
+    const engagement = ((row.yt_views || 0) + (row.yt_likes || 0) * 5 + (row.yt_comments || 0) * 10) * retentionBoost * ctrBoost;
     (byPattern[row.title_pattern] = byPattern[row.title_pattern] || []).push(engagement);
   }
 

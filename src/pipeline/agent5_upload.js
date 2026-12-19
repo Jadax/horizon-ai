@@ -229,7 +229,7 @@ export async function uploadScheduled({ videoUrl, title, description, tags, comm
       // indexed in the strip). These flow from buildPublishPackage — without
       // them the upload would ship with a bare "#Shorts". Guarded so a niche
       // that already writes its own hashtags (Leo) isn't double-hashtagged.
-      const pkgHashtags = (publishPackage?.metadata?.hashtags || []).slice(0, 3).join(" ");
+      const pkgHashtags = (publishPackage?.metadata?.hashtags || []).slice(0, 5).join(" ");
       const alreadyHasHashtags = /#[a-z0-9_]/i.test(String(description || "") + "\n" + String(finalDescription || ""));
       const nicheHashtagBlock = pkgHashtags ? `\n\n${pkgHashtags}` : "";
       const { data } = await withRetry(
@@ -282,8 +282,9 @@ export async function uploadScheduled({ videoUrl, title, description, tags, comm
       // — pinned comments only stick once the video is live, so at schedule
       // time this is a seed; failures are non-fatal.
       try {
-        if (commentCta) {
-          const pinBody = typeof commentCta === "string" && commentCta.trim() ? commentCta.trim() : null;
+        const seededCta = commentCta || publishPackage?.platform_variants?.youtube?.pinnedComment || null;
+        if (seededCta) {
+          const pinBody = typeof seededCta === "string" && seededCta.trim() ? seededCta.trim() : null;
           if (pinBody) {
             const commentRes = await withRetry(
               () => yt.commentThreads.insert({

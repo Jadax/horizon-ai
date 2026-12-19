@@ -63,23 +63,35 @@ export async function buildEditPayload({ cuts, voiceoverUrl, words, duration, mu
   // script's opening 4-7 words as ALL-CAPS bold text in the niche's overlay
   // style for the first ~3 seconds — skipped for word-clip mode, where the
   // captions themselves already ARE the on-screen words.
-  const overlays = videoClips
-    .filter((clip) => clip.overlay && Number.isFinite(clip.timelineStart))
+  // Text beats: short kinetic overlays on beat turns (2.2s max, capped at 4)
+  // give the eye a visible event every few seconds — the retention pattern
+  // top Shorts use. They never cover the opening hook (first 2.4s) or the
+  // closing loop seam.
+  const beatOverlays = videoClips
+    .filter((clip) => clip.overlay && Number.isFinite(clip.timelineStart) && clip.timelineStart >= 2.4)
     .map((clip) => ({
-      text: clip.overlay,
+      text: String(clip.overlay).toUpperCase().slice(0, 28),
       start: clip.timelineStart,
-      end: Math.min(clip.timelineStart + 3.2, clip.timelineEnd ?? clip.timelineStart + 3.2),
-    }));
-  if (!preset.wordClipMode && !overlays.some((o) => o.start < 0.5)) {
-    // LLM-written hook headline (agent2 hook_text) wins when present — it is
-    // a purpose-built 3-6 word scroll-stopper, stronger than slicing the
-    // opening words. Falls back to the first 7 spoken words.
+      end: Math.min(clip.timelineStart + 2.2, clip.timelineEnd ?? clip.timelineStart + 2.2),
+    }))
+    .filter((o) => o.end - o.start >= 0.8 && o.start < Math.max(2.5, total - 2.4));
+  const overlays = [];
+  // First-frame hook headline (agent2 hook_text) always leads — a purpose-
+  // built 3-6 word scroll-stopper that works muted at 0.6s.
+  if (!preset.wordClipMode) {
     const hookText = (preset.hookText || words.slice(0, 7).map((w) => w.word).filter(Boolean).join(" "))
       .toUpperCase()
-      .slice(0, 40);
+      .slice(0, 48);
     if (hookText) {
-      overlays.unshift({ text: hookText, start: 0, end: Math.min(3.0, videoClips[0]?.timelineEnd ?? 3.0) });
+      overlays.push({ text: hookText, start: 0, end: Math.min(3.0, videoClips[0]?.timelineEnd ?? 3.0) });
     }
+  }
+  const seenBeatText = new Set(overlays.map((o) => o.text));
+  for (const bo of beatOverlays) {
+    if (seenBeatText.has(bo.text)) continue;
+    seenBeatText.add(bo.text);
+    overlays.push(bo);
+    if (overlays.length >= 5) break;
   }
 
   // SOFT-LOOP OUTRO (loop-retention steal): re-show the frame-1 hook headline
@@ -92,18 +104,18 @@ export async function buildEditPayload({ cuts, voiceoverUrl, words, duration, mu
     overlays.push({ text: headHook.text, start: Math.max(0, total - 1.6), end: total });
   }
 
-  // SFX layer (playbook spec: sparse one-shot sounds at -6 to -10 dB under
-  // the VO, placed at key visual moments). Hook at ~0.8s, payoff on the tail.
-  // Only fires if sfx_library has matching rows — an empty library is a no-op.
+  // SFX layer (playbook spec: sparse one-shot accents at key moments, under
+  // the VO). Subtle hook accent right at the open, payoff accent as the loop
+  // closes. Only fires if sfx_library has matching rows — empty is a no-op.
   const sfx = [];
   try {
     const [hookSfx, payoffSfx] = await Promise.all([
-      pickSfx(["hook", "pop", "ding", "impact"], jobId),
-      pickSfx(["payoff", "chime", "impact", "whoosh"], jobId),
+      pickSfx(["hook", "impact", "boom", "whoosh"], jobId),
+      pickSfx(["payoff", "chime", "drop", "ding"], jobId),
     ]);
-    if (hookSfx?.url) sfx.push({ url: hookSfx.url, start: 0.8 });
+    if (hookSfx?.url) sfx.push({ url: hookSfx.url, start: 0.12, volume: 0.24 });
     if (payoffSfx?.url && payoffSfx.url !== hookSfx?.url) {
-      sfx.push({ url: payoffSfx.url, start: Math.max(0, total - 1.8) });
+      sfx.push({ url: payoffSfx.url, start: Math.max(0, total - 1.6), volume: 0.26 });
     }
   } catch {
     // SFX is enhancement, never load-bearing — a DB hiccup must not fail the render

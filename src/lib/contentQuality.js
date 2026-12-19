@@ -29,8 +29,14 @@ ALGORITHM CONTEXT: YouTube Shorts has 200B+ daily views. The algorithm tests
    - 80-89: Good pacing — keeps attention but has 1-2 flat spots.
    - <65: Runs on for 10+ seconds without a shift. Dead air = swipe.
 
-3. narrative_flow — Does it build tension → release → payoff naturally?
-   - Same calibration as before: specific arc, clean payoff.
+3. narrative_flow — Does it follow SCQR with a TOP-DOWN opening and a SO-WHAT close?
+   - TOP-DOWN: sentence 1 leads with the most surprising takeaway/consequence itself (not setup/backstory).
+   - S — Situation: instantly recognizable concrete scene/moment in the first ~3s.
+   - C — Complication: a specific, surprising twist/fact/number/name that breaks the viewer's assumption.
+   - Q — Question/stakes: an unmistakable open question or stake the script commits to answering.
+   - R — Resolution: concrete mechanism/evidence in 2-3 escalating new-information beats, no filler recap.
+   - SO-WHAT: final beat snaps the fact onto the viewer personally — what it means for them today (body, money, habits, beliefs, decisions).
+   - 90-100: all six present, vivid, specific, tight causal chain. 80-89: all present with one soft beat. 65-79: one required element (often so-what or complication) vague/missing. <65: flat setup→facts list or no stakes.
 
 4. information_density — One strong, specific, concrete idea per ~15 seconds.
    - Score against what's achievable in short-form. Leanness IS full marks.
@@ -45,9 +51,10 @@ ALGORITHM CONTEXT: YouTube Shorts has 200B+ daily views. The algorithm tests
    Short sentences? Contractions? Natural language? No faux-formal AI tone?
    CRITICAL: captions must always be present — most viewers watch with sound off.
 
-7. viral_potential — Would someone SHARE this? Is it surprising, relatable, or remarkable
-   enough to send to a friend?
-   - 90-100: "I need to send this to someone" energy. Loop-worthy.
+7. viral_potential — Would someone SHARE this, and would it spark a comment?
+   - Is it surprising/relatable/remarkable enough to send to a friend?
+   - Does it contain a concrete, debatable claim, choice, or "wait, is that true?" fact that naturally makes viewers comment or reply with their own take?
+   - 90-100: "I need to send this to someone" energy + built-in comment-bait takeaway or debate. Loop-worthy.
    - 80-89: Strong standalone value, likely to be saved or shared.
    - <65: Consumable but forgettable.
 

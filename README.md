@@ -105,6 +105,12 @@ with a scheduled `publishAt` slot instead. On hosts without a working cron,
 `npm run daily` is an idempotent once-per-UTC-day wrapper (used by the local
 Windows Task Scheduler task `HorizonAI Daily`).
 
+### 3.20 engine notes
+- **Story**: every script is written as TOP-DOWN + SCQR (Situation → Complication → Question → Resolution) + SO-WHAT, with 5 title candidates, 3 hook candidates (`hook_style` tracked for learning), curated `hashtags`, and a pinned-comment debate prompt. The critic enforces the same rubric.
+- **Live niche intelligence**: `lib/nicheIntel.js` pulls real last-30-day top Shorts for the niche via the YouTube Data API and distills winning hooks/title structures/lanes into both topic rerank and writing prompts. `lib/creativeFeedback.js` feeds back your own winners/losers, retention/CTR, hook archetypes, viewer comments and an anti-template variation brief.
+- **Audio**: per-topic music energy (Suspense/Wonder/High/Chill) with recent-track avoidance and Content-ID-safe tracks only; procedural royalty-free SFX palette (`npm run sfx:seed`) adds subtle hook/payoff accents.
+- **Editing**: Poppins ExtraBold captions with fade, Anton first-frame hook + beat text overlays, narration-anchored ≤4.5s cuts, Pexels HD renditions preferred, `channelCta` follow line in descriptions.
+
 ### 3.19 quality/look notes
 - Captions use bundled Poppins ExtraBold; the first-frame hook uses Anton
   (`assets/fonts/`, loaded via libass `fontsdir`).

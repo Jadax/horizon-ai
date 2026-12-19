@@ -260,7 +260,9 @@ function buildAssSubtitles(captions, overlays = [], style = {}) {
   const defaultOverlayStyle = nicheOverlayStyle[style.color_preset] || 'Hook';
   
   const lines = [
-    ...captions.map((cap) => `Dialogue: 0,${toAssTimestamp(cap.start)},${toAssTimestamp(cap.end)},Default,${primary === '&H0000FFFF' ? clean(cap.text) : styleCaption(cap.text)}`),
+    // Subtle per-caption fade makes rapid 2-word cards snap in cleanly
+    // instead of hard-popping on every syllable boundary.
+    ...captions.map((cap) => `Dialogue: 0,${toAssTimestamp(cap.start)},${toAssTimestamp(cap.end)},Default,${'{\\fad(70,70)}'}${primary === '&H0000FFFF' ? clean(cap.text) : styleCaption(cap.text)}`),
     ...overlays.map((o) => {
       const s = o.style || defaultOverlayStyle;
       // Niche-specific animations

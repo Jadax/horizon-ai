@@ -119,7 +119,13 @@ async function runPipelineForNicheBody(niche) {
         // — the per-topic format decision picked "High"-energy dance tracks
         // for calm explainer videos, where the music should always sit in the
         // same curious/light register regardless of topic.
-        music_energy: niche.editing_style_preset?.musicEnergy || decision.music_energy,
+        // Per-topic music energy (suspense/wonder/high/chill) now drives
+        // selection by default; a niche must opt into pinning via
+        // pinMusicEnergy:true. The old silent pin meant every video reused the
+        // same 1-2 "Wonder" tracks.
+        music_energy: niche.editing_style_preset?.pinMusicEnergy
+          ? niche.editing_style_preset.musicEnergy
+          : (decision.music_energy || niche.editing_style_preset?.musicEnergy || "Wonder"),
         music_brief: decision.music_brief,
         color_preset: decision.color_preset || "classic_white",
       };
@@ -168,6 +174,9 @@ async function runPipelineForNicheBody(niche) {
     // hook_text becomes the frame-1 on-screen hook overlay, emphasis_words get
     // yellow-highlighted in the captions (Submagic/OpusClip/Hormozi steal).
     preset.hookText = scriptOut.hook_text || null;
+    preset.hookStyle = scriptOut.hook_style || "curiosity_gap";
+    preset.titleCandidates = scriptOut.title_candidates || [];
+    preset.hashtags = scriptOut.hashtags || [];
     preset.caption = {
       ...(preset.caption || {}),
       ...(Array.isArray(scriptOut.emphasis_words) && scriptOut.emphasis_words.length
@@ -254,6 +263,15 @@ async function runPipelineForNicheBody(niche) {
       script: scriptOut.script,
       niche: niche.niche_name,
     });
+    // Subscription CTA with a concrete future-value reason (Shorts viewers
+    // decide at the end; "follow for tomorrow's mystery" converts far better
+    // than generic "subscribe"). Kept out of the spoken loop so the replay
+    // seam stays seamless.
+    const channelCta = niche.editing_style_preset?.channelCta
+      || (niche.editing_style_preset?.explainerMode ? "Follow for a new 30-second mystery every day." : null);
+    if (channelCta && !String(scriptOut.description || "").includes(channelCta)) {
+      scriptOut.description = `${scriptOut.description}\n\n${channelCta}`;
+    }
     // CC-BY/NCS library tracks require credit in the description — the music
     // picker computed attribution_text since day one but nothing ever appended
     // it to the upload metadata.
@@ -316,6 +334,8 @@ async function runPipelineForNicheBody(niche) {
       title: scriptOut.title,
       description: scriptOut.description,
       tags: uploadTags,
+      hashtags: scriptOut.hashtags || [],
+      interactionGuide: scriptOut.interactionGuide || null,
       thumbnailUrl: renderResult.thumbnailUrl,
       coverVariants: renderResult.coverVariants,
       qualityReport,

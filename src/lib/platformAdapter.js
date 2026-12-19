@@ -53,6 +53,8 @@ export function buildPublishPackage({
   title,
   description,
   tags,
+  hashtags: customHashtags = [],
+  interactionGuide = null,
   thumbnailUrl,
   coverVariants,
   qualityReport,
@@ -70,12 +72,17 @@ export function buildPublishPackage({
   // kit): keeping phrases as single hashtags (#catvideos) beats splitting them
   // into bare words (#cat #videos) — YouTube indexes the first 3 exactly as
   // written. Niche pools add platform-specific trending tags on top below.
-  const GENERIC_HASHTAGS = /^#(shorts|video|videos|news|tips|facts|explained|story|today|way|just|kill|found|lab|life|world)$/i;
-  const hashtags = [...new Set(
-    (tags || [])
-      .map((tag) => `#${String(tag).replace(/[^a-z0-9]/gi, "")}`)
-      .filter((h) => h.length > 4 && !GENERIC_HASHTAGS.test(h))
-  )].slice(0, 8);
+  const GENERIC_HASHTAGS = /^#(shorts|video|videos|news|tips|facts|explained|story|today|way|just|kill|found|lab|life|world|viral|fyp|trending|explore)$/i;
+  const normalizeTag = (h) => `#${String(h || "").replace(/^#+/, "").replace(/[^a-z0-9_]/gi, "").toLowerCase()}`;
+  const providedHashtags = (Array.isArray(customHashtags) ? customHashtags : [])
+    .map(normalizeTag)
+    .filter((h) => h.length > 3 && !GENERIC_HASHTAGS.test(h));
+  const derivedHashtags = (tags || [])
+    .map((tag) => normalizeTag(String(tag).replace(/[^a-z0-9]/gi, "")))
+    .filter((h) => h.length > 4 && !GENERIC_HASHTAGS.test(h));
+  // Prefer the writer's curated broad+specific hashtags; top 3 are what
+  // YouTube shows above the title, so order matters (broad first, then topic).
+  const hashtags = [...new Set([...providedHashtags, ...derivedHashtags])].slice(0, 6);
   const affiliates = monetizationEnabled && config.affiliate.trackingId ? matchAffiliateProducts(title, description, niche) : [];
   const insertionPoint = Math.max(0, Math.min(Math.round(duration * 0.65), Math.max(0, Math.round(duration) - 1)));
   const variants = {};
@@ -88,8 +95,10 @@ export function buildPublishPackage({
       description: `${description.slice(0, 500)}\n\n${hashtags.slice(0, 3).join(" ")}`.trim(),
       madeForKids: false,
       selfDeclaredMadeForKids: false,
-      // Growth optimization: first comment is the most visible on mobile
-      pinnedComment: affiliates.length ? `🔗 ${affiliates.map(a => a.name + ": " + a.affiliateLink).join(" | ")}` : null,
+      // Growth optimization: pinned comment prompt seeds comment velocity.
+      pinnedComment: interactionGuide
+        ? String(interactionGuide).slice(0, 220)
+        : affiliates.length ? `🔗 ${affiliates.map(a => a.name + ": " + a.affiliateLink).join(" | ")}` : null,
     };
   }
   if (platforms.includes("tiktok")) {

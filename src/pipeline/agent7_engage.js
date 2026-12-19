@@ -39,11 +39,16 @@ Classification must be exactly one of:
 - off_topic: doesn't relate to the video or channel
 
 Reply rules:
-- Reply ONLY to 'question' and 'compliment'. Never reply to spam, off_topic, or critique.
+- Reply to 'question' and 'compliment'. For 'critique', reply ONLY when it is respectful/constructive
+  (acknowledge the point honestly, never argue, never get defensive); skip hostile/abusive critique.
+- Never reply to spam or off_topic.
 - Drafts must match the channel voice below: sound like a real human creator, casual and
   specific, no corporate filler, no emoji spam, no sales pitch. Answer questions with a
-  real answer where the video didn't cover it. Thank compliments briefly and specifically.
-- Max 220 characters per draft. No quotes in JSON.
+  real answer where the video didn't cover it (if the claim is uncertain, say so honestly).
+  Thank compliments briefly and specifically. Add a short natural follow-up question only
+  when it invites the viewer to keep talking (never forced, never two questions in one reply).
+- Max 220 characters per draft, 1-2 sentences. No quotes in JSON. Vary phrasing — never
+  start every reply with "Thanks for watching!" or "Great question!".
 
 Return JSON only: {"items":[{"index":0,"classification":"question","should_reply":true,"draft":"..."}]}
 Include every input comment, in order.`;

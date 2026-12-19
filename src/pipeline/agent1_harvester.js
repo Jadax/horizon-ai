@@ -19,6 +19,7 @@ import { searchVideos } from "../sources/ytDlp.js";
 import { rankCandidates, recalibrateWeights, persistTrendSnapshot } from "../lib/trendScoring.js";
 import { llmJson, llmVision } from "../lib/llm.js";
 import { topicKey } from "../lib/utils.js";
+import { getNicheIntel } from "../lib/nicheIntel.js";
 
 export async function harvestAllCandidates(niche, jobId = null) {
     const log = (msg, level) => (jobId ? logEvent("Agent 1", msg, { jobId, level }) : logEvent("Agent 1", msg, { level }));
@@ -250,7 +251,7 @@ async function recentTopicKeys(nicheName, days = 14, limit = 30) {
  *   - within each band, order is by blended score — explainer niches weigh
  *     curiosity higher, everything else weighs production readiness higher
  */
-async function rerankCandidates(candidates, niche, jobId) {
+async function rerankCandidates(candidates, niche, jobId, intel = null) {
     const pool = candidates.slice(0, 18);
     const explainer = !!niche.editing_style_preset?.explainerMode;
     try {
@@ -271,6 +272,7 @@ async function rerankCandidates(candidates, niche, jobId) {
 - visualability: can a viewer SEE specific people, objects, actions, locations, or a truthful simple metaphor for most of the story? Broad mood-only visuals score low.
 - novelty: not an obvious repeat or generic update.
 Do not reward tragedy, outrage, or celebrity alone without a specific story.
+If current_niche_intel is supplied, use it as a tiebreaker: favor candidates whose underlying question/angle matches a proven over-performing lane or hook angle RIGHT NOW, without sacrificing evergreen value, factual grounding, or visualability.
 Return JSON only: {"scores":[{"index":0,"mass_curiosity":5,"explainability":5,"evergreen":5,"audience_pull":5,"factual_grounding":5,"visualability":5,"novelty":5}]}` ,
                 },
                 {
@@ -278,6 +280,7 @@ Return JSON only: {"scores":[{"index":0,"mass_curiosity":5,"explainability":5,"e
                     content: JSON.stringify({
                         niche: niche.niche_name,
                         explainer_channel: explainer,
+                        current_niche_intel: intel?.digest ? String(intel.digest).slice(0, 1200) : null,
                         candidates: pool.map((candidate, index) => ({
                             index,
                             title: String(candidate.title || "").slice(0, 160),
@@ -320,7 +323,11 @@ Return JSON only: {"scores":[{"index":0,"mass_curiosity":5,"explainability":5,"e
 export async function harvestTopic(niche, jobId) {
     let ranked = await harvestAllCandidates(niche, jobId);
     if (!ranked.length) throw new Error("No topic candidates found from any source");
-    ranked = await rerankCandidates(ranked, niche, jobId);
+    const intel = await getNicheIntel(niche).catch(() => null);
+    if (intel?.digest) {
+        await logEvent("Agent 1", `Niche intel loaded: ${intel.topTitles?.length || 0} top recent Shorts analyzed`, { jobId });
+    }
+    ranked = await rerankCandidates(ranked, niche, jobId, intel);
 
     const seen = await recentTopicKeys(niche.niche_name);
     // Quality > quantity: never pick a candidate the rerank marked
@@ -407,6 +414,28 @@ export async function resolveLoreContext(niche, title, jobId) {
     return null;
 }
 
+// Pick the best rendition of a Pexels video: portrait 1080x1920 preferred,
+// then the sharpest ~1080p landscape; strongly avoid the low-quality
+// sd_426/sd_640 renditions the old "first file" fallback selected (those
+// looked blurry after 9:16 crop/scale and tanked visual polish).
+function pickBestPexelsFile(files) {
+    const usable = (files || []).filter((f) => f.link && Number(f.width) >= 640 && Number(f.height) >= 640);
+    if (!usable.length) return (files || [])[0];
+    const score = (f) => {
+        const w = Number(f.width) || 0;
+        const h = Number(f.height) || 0;
+        const portrait = h > w;
+        const shortSide = Math.min(w, h);
+        const longSide = Math.max(w, h);
+        let s = Math.abs(shortSide - 1080) * 1.5 + Math.abs(longSide - 1920) * 0.5;
+        if (shortSide < 720) s += 2000;
+        if (shortSide > 1600) s += 600;
+        if (!portrait) s += 450;
+        return s;
+    };
+    return usable.slice().sort((a, b) => score(a) - score(b))[0];
+}
+
 async function searchPexels(keyword, perPage = 15) {
     if (!config.pexelsKey) return [];
     const url = `https://api.pexels.com/v1/videos/search?query=${encodeURIComponent(
@@ -416,11 +445,8 @@ async function searchPexels(keyword, perPage = 15) {
     if (!res.ok) { logEvent("Agent 1", `Pexels API error ${res.status} for "${keyword}"`, { level: "warn" }); return []; }
     const json = await res.json();
     return (json.videos || []).map((v) => {
-        const file =
-            v.video_files
-                .filter((f) => f.height >= f.width)
-                .sort((a, b) => Math.abs(a.height - 1920) - Math.abs(b.height - 1920))[0] ||
-            v.video_files[0];
+        const file = pickBestPexelsFile(v.video_files);
+        if (!file?.link) return null;
         return {
             url: file.link,
             duration: v.duration,
@@ -431,7 +457,7 @@ async function searchPexels(keyword, perPage = 15) {
             license: "Pexels License (free commercial use)",
             credit: v.user?.name,
         };
-    });
+    }).filter(Boolean);
 }
 
 // Capped independently of how many candidates the search itself returns —
@@ -762,7 +788,14 @@ export async function harvestFootage(niche, jobId, minTotalSeconds = 55, priorit
         // two clips per beat doubles cut density and keeps the edit moving
         // every ~3s without harming semantic alignment.
         for (const clip of verified.slice(0, 2)) {
-            clips.push({ ...clip, keyword: kw, semanticCue: matchingBrief?.line || kw, visualIntent: matchingBrief?.intent || null, planIndex });
+            clips.push({
+                ...clip,
+                keyword: kw,
+                semanticCue: matchingBrief?.line || kw,
+                visualIntent: matchingBrief?.intent || null,
+                overlay: matchingBrief?.overlay || null,
+                planIndex,
+            });
             total += Math.min(clip.duration, 8);
             if (!scriptedQueries.length && total >= minTotalSeconds) break;
         }
@@ -774,7 +807,7 @@ export async function harvestFootage(niche, jobId, minTotalSeconds = 55, priorit
         for (const beat of zeroMatchBeats) {
             const cutaway = await generateCutawayImage(beat, jobId);
             if (cutaway) {
-                clips.push({ ...cutaway, keyword: beat.query, semanticCue: beat.line, visualIntent: beat.intent || null, planIndex: visualQueries.indexOf(beat) });
+                clips.push({ ...cutaway, keyword: beat.query, semanticCue: beat.line, visualIntent: beat.intent || null, overlay: beat.overlay || null, planIndex: visualQueries.indexOf(beat) });
                 total += cutaway.duration;
             }
         }
@@ -806,6 +839,7 @@ export async function harvestFootage(niche, jobId, minTotalSeconds = 55, priorit
                         keyword: gk,
                         semanticCue: beat.line || gk,
                         visualIntent: beat.intent || null,
+                        overlay: beat.overlay || null,
                         planIndex: index,
                         visualScore: 0,
                         visualReview: `generic niche fallback "${gk}"`,

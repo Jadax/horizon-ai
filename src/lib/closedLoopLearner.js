@@ -1,7 +1,7 @@
 import { supabase, logEvent } from "../supabase.js";
 import { invalidateTrendWeightCache } from "./trendScoring.js";
 
-const DIMENSIONS = ["source_platform", "title_pattern", "duration_bucket"];
+const DIMENSIONS = ["source_platform", "title_pattern", "duration_bucket", "hook_style"];
 
 function weekStart(date = new Date()) {
   const value = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
@@ -60,7 +60,7 @@ export async function runWeeklyLearning(now = new Date()) {
   try {
     const maturityCutoff = new Date(now.getTime() - 7 * 86400000).toISOString();
     const { data: jobs, error } = await supabase.from("pipeline_logs")
-      .select("id,niche,source_platform,title_pattern,duration_seconds,yt_views,yt_likes,yt_comments,yt_ctr,yt_avg_view_percentage,publish_schedule")
+      .select("id,niche,source_platform,title_pattern,duration_seconds,yt_views,yt_likes,yt_comments,yt_ctr,yt_avg_view_percentage,publish_schedule,preset_snapshot")
       .not("youtube_video_id", "is", null).lte("publish_schedule", maturityCutoff).not("yt_views", "is", null).limit(500);
     if (error) throw error;
 
@@ -83,6 +83,7 @@ export async function runWeeklyLearning(now = new Date()) {
           source_platform: job.source_platform || "unknown",
           title_pattern: job.title_pattern || "unknown",
           duration_bucket: durationBucket(Number(job.duration_seconds || 0)),
+          hook_style: job.preset_snapshot?.hookStyle || "unknown",
         };
         for (const dimension of DIMENSIONS) await updatePosterior({ dimension, armKey: arms[dimension], niche, success });
         await supabase.from("learning_outcomes").insert({
