@@ -36,30 +36,55 @@ export async function transcribeWords(audioBuffer, { referenceScript = null } = 
         : TRANSCRIBE_PROMPT },
       { inlineData: { mimeType: "audio/mp3", data: audioBuffer.toString("base64") } },
     ] }],
-    generationConfig: { responseMimeType: "application/json", temperature: 0 },
+    generationConfig: { responseMimeType: "application/json", temperature: 0, maxOutputTokens: 8192 },
+  };
+
+  const parseWords = (text) => {
+    let raw = String(text || "").replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (parseErr) {
+      // Free-tier responses occasionally truncate or append a stray token.
+      // Recover the largest array of word objects rather than throwing away
+      // the whole alignment into proportional timing.
+      const start = raw.indexOf("{"); const end = raw.lastIndexOf("}");
+      if (start >= 0 && end > start) {
+        try { parsed = JSON.parse(raw.slice(start, end + 1)); } catch {}
+      }
+      if (!parsed) {
+        const objs = [...raw.matchAll(/\{[^{}]*"word"\s*:\s*"((?:[^"\\]|\\.)*)"[^{}]*"start"\s*:\s*([\d.]+)[^{}]*"end"\s*:\s*([\d.]+)[^{}]*\}/g)];
+        if (objs.length) parsed = { words: objs.map((m) => ({ word: m[1], start: Number(m[2]), end: Number(m[3]) })) };
+      }
+      if (!parsed) throw parseErr;
+    }
+    return (parsed.words || [])
+      .map((w) => ({ word: String(w.word || "").trim(), start: Number(w.start), end: Number(w.end) }))
+      .filter((w) => w.word && Number.isFinite(w.start) && Number.isFinite(w.end) && w.end > w.start);
   };
 
   let lastErr;
-  for (let i = 0; i < keys.length; i++) {
-    try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key=${keys[i]}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-          signal: AbortSignal.timeout(120000),
-        }
-      );
-      const json = await res.json();
-      if (json.error) throw new Error(`Gemini transcribe: ${json.error.message?.slice(0, 120)}`);
-      const parsed = JSON.parse(json.candidates?.[0]?.content?.parts?.[0]?.text || "{}");
-      return (parsed.words || [])
-        .map((w) => ({ word: String(w.word || "").trim(), start: Number(w.start), end: Number(w.end) }))
-        .filter((w) => w.word && Number.isFinite(w.start) && Number.isFinite(w.end) && w.end > w.start);
-    } catch (err) {
-      lastErr = err;
-      console.warn(`[transcribe] key ${i + 1}/${keys.length}: ${err.message} — trying next`);
+  for (let round = 0; round < 2; round++) {
+    for (let i = 0; i < keys.length; i++) {
+      try {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key=${keys[i]}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(120000),
+          }
+        );
+        const json = await res.json();
+        if (json.error) throw new Error(`Gemini transcribe: ${json.error.message?.slice(0, 120)}`);
+        const words = parseWords(json.candidates?.[0]?.content?.parts?.[0]?.text || "{}");
+        if (words.length) return words;
+        throw new Error("Gemini transcribe returned no words");
+      } catch (err) {
+        lastErr = err;
+        console.warn(`[transcribe] round ${round + 1} key ${i + 1}/${keys.length}: ${err.message} — trying next`);
+      }
     }
   }
   throw lastErr || new Error("transcribeWords: all keys failed");

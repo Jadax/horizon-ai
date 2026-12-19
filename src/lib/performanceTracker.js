@@ -2,8 +2,68 @@
  * PERFORMANCE TRACKER — now also tracks revenue
  */
 import { supabase, logEvent } from "../supabase.js";
-import { youtubeClient } from "./youtubeClient.js";
+import { youtubeClient, youtubeAnalyticsClient } from "./youtubeClient.js";
 import { trackRevenue, estimateRevenue } from "./monetization.js";
+
+/** Per-video retention + CTR from YouTube Analytics (last 90 days). Returns
+ * Map(videoId → { avgViewPct, ctr, subsGained }) — best-effort: missing scope
+ * or API hiccup returns an empty map so raw stats still refresh. */
+async function fetchAnalyticsMetrics(channelKey, videoIds) {
+  const out = new Map();
+  if (!videoIds.length) return out;
+  try {
+    const ytAnalytics = await youtubeAnalyticsClient(channelKey);
+    const endDate = new Date().toISOString().slice(0, 10);
+    const startDate = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
+    const base = {
+      ids: "channel==MINE",
+      startDate,
+      endDate,
+      // YouTube Analytics API v2 uses singular `dimension` (plural returns
+      // 400 "query is not supported").
+      dimension: "video",
+      maxResults: 200,
+    };
+    let rows = [];
+    let headers = [];
+    try {
+      const resp = await ytAnalytics.reports.query({
+        ...base,
+        metrics: "views,averageViewDuration,averageViewPercentage,likes,comments,subscribersGained,impressions,impressionClickThroughRate",
+        sort: "-views",
+      });
+      headers = (resp.data.columnHeaders || []).map((h) => h.name);
+      rows = resp.data.rows || [];
+    } catch {
+      // Some channels/periods lack impressions metrics — fall back to core metrics.
+      const resp = await ytAnalytics.reports.query({
+        ...base,
+        metrics: "views,averageViewDuration,averageViewPercentage,likes,comments,subscribersGained",
+        sort: "-views",
+      });
+      headers = (resp.data.columnHeaders || []).map((h) => h.name);
+      rows = resp.data.rows || [];
+    }
+    const idx = (name) => headers.indexOf(name);
+    const iVideo = idx("video");
+    const iPct = idx("averageViewPercentage");
+    const iCtr = idx("impressionClickThroughRate");
+    const iSubs = idx("subscribersGained");
+    for (const row of rows) {
+      const id = row[iVideo];
+      if (!id) continue;
+      out.set(id, {
+        avgViewPct: iPct >= 0 ? Number(row[iPct]) : null,
+        ctr: iCtr >= 0 ? Number(row[iCtr]) : null,
+        subsGained: iSubs >= 0 ? Number(row[iSubs]) : null,
+      });
+    }
+    if (!out.size) await logEvent("Performance Tracker", `Analytics returned no rows for channel "${channelKey}"`, { level: "warn" });
+  } catch (err) {
+    await logEvent("Performance Tracker", `Analytics retention/CTR fetch skipped for "${channelKey}": ${String(err.message || err).slice(0, 140)}`, { level: "warn" });
+  }
+  return out;
+}
 
 export async function refreshPublishedStats(minAgeHours = 6, refreshIntervalHours = 6) {
   const cutoff = new Date(Date.now() - minAgeHours * 60 * 60 * 1000).toISOString();
@@ -29,25 +89,28 @@ export async function refreshPublishedStats(minAgeHours = 6, refreshIntervalHour
     try {
       const yt = await youtubeClient(channelKey);
       const ids = channelJobs.map((j) => j.youtube_video_id);
+      const analytics = await fetchAnalyticsMetrics(channelKey, ids);
       const { data } = await yt.videos.list({ part: ["statistics"], id: ids });
       const statsById = Object.fromEntries((data.items || []).map((v) => [v.id, v.statistics]));
 
       for (const j of channelJobs) {
         const stats = statsById[j.youtube_video_id];
-        if (!stats) continue;
+        const a = analytics.get(j.youtube_video_id);
+        if (!stats && !a) continue;
         
-        const views = parseInt(stats.viewCount || "0", 10);
-        const likes = parseInt(stats.likeCount || "0", 10);
-        const comments = parseInt(stats.commentCount || "0", 10);
+        const views = parseInt(stats?.viewCount || "0", 10);
+        const likes = parseInt(stats?.likeCount || "0", 10);
+        const comments = parseInt(stats?.commentCount || "0", 10);
+        const statsPatch = {
+          ...(stats ? { yt_views: views, yt_likes: likes, yt_comments: comments } : {}),
+          ...(Number.isFinite(a?.avgViewPct) ? { yt_avg_view_percentage: Number(a.avgViewPct.toFixed(1)) } : {}),
+          ...(Number.isFinite(a?.ctr) && a.ctr > 0 ? { yt_ctr: Number(a.ctr.toFixed(2)) } : {}),
+          stats_updated_at: new Date().toISOString(),
+        };
         
         await supabase
           .from("pipeline_logs")
-          .update({
-            yt_views: views,
-            yt_likes: likes,
-            yt_comments: comments,
-            stats_updated_at: new Date().toISOString(),
-          })
+          .update(statsPatch)
           .eq("id", j.id);
 
         // ─── TRACK REVENUE WITH REAL VIEW DATA ────────────────────

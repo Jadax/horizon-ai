@@ -229,7 +229,7 @@ export async function rankCandidates(candidates, nicheName = null) {
  * (same >=3-per-bucket bar recalibrateWeights uses, so this
  * doesn't start opinionated on day one and overfit on noise).
  */
-export async function getTitlePatternInsight(nicheName, minSamplesPerPattern = 3) {
+export async function getTitlePatternInsight(nicheName, minSamplesPerPattern = 2) {
   const { data, error } = await supabase
     .from("pipeline_logs")
     .select("title_pattern, yt_views, yt_likes, yt_comments")

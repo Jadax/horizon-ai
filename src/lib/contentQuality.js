@@ -67,9 +67,11 @@ Report three separate lists:
 - "blocking_issues": ONLY defects that must prevent publishing (fabricated facts,
   incoherent narrative, title not delivered by script, policy-risky content).
   Empty array if none. Style preferences never go here.
-  For SHORTS/loop formats: if the final line does NOT flow grammatically back
-  into the opening line (the loop is broken and won't produce a seamless replay),
-  that IS a blocking issue.
+  For SHORTS/loop formats: a clean grammatical loop back into the opening line
+  is worth extra viral_potential, but an imperfect loop is NOT a blocking issue
+  on its own — only block if the ending is literally cut off mid-word or
+  nonsensical. (Blocking every 85+ script over a stylistic loop preference
+  burned all revisions and killed publishable videos.)
 - "improvements": optional polish notes (weaker lines, pacing tweaks).
 - "viral_boosters": 1-3 concrete changes that would most increase shareability/saveability
   (stronger hook angle, more specific number, emotional beat, perspective shift).
@@ -85,36 +87,12 @@ function deterministicIssues(script, title) {
   if (banned.length) issues.push(`Banned language: ${banned.slice(0, 5).join(", ")}`);
   if (!String(title || "").trim()) issues.push("Title is missing");
   if (String(title || "").length > 100) issues.push("Title exceeds 100 characters");
-  if (!/[.!?]/.test(String(script || ""))) issues.push("Script has no sentence structure");
 
-  // VIRAL checks: first 3 seconds (first ~12 words) must contain a hook element
-  const firstWords = words.slice(0, 12).join(" ").toLowerCase();
-  const hookSignals = [
-    "?", "did you know", "imagine", "here's why", "secret", "nobody", "stop",
-    "never", "shocking", "surprising", "hidden", "mistake", "truth", "reveal",
-    "actually", "wait", "watch", "look", "see", "this is", "that's why",
-    "the only", "every single", "changed every", "most people", "what if",
-    "why do", "how to", "number one", "worst", "best", "your", "if you",
-    "don't", "can't", "won't", "the secret", "nobody told", "they don't want",
-  ];
-  const hasHookSignal = hookSignals.some((signal) => firstWords.includes(signal));
-  if (!hasHookSignal && words.length > 20) {
-    issues.push("Opening lacks a hook signal — first 3s must create curiosity, surprise, or pattern interrupt");
-  }
-
-  // Check for pattern interrupt frequency: at ~5s intervals (every ~12 words)
-  const sentences = String(script).split(/[.!?]+/).filter(s => s.trim().length > 0);
-  if (sentences.length > 1) {
-    let flatCounter = 0;
-    for (const sentence of sentences) {
-      const sWords = sentence.trim().split(/\s+/).filter(Boolean);
-      if (sWords.length > 25) flatCounter++;
-    }
-    if (flatCounter > 0 && flatCounter >= sentences.length * 0.4) {
-      issues.push("Script has run-on sections — pattern interrupts needed every 5-7s");
-    }
-  }
-
+  // Hook strength and pacing are judged by the calibrated LLM critic
+  // (hook_strength / pattern_interrupt_frequency dimensions). The old
+  // keyword-list heuristic here hard-failed creative openers ("In a massive
+  // first, scientists...") with a score of 0 before the critic ever saw
+  // them, burning all three revision rounds. Keep only deterministic defects.
   return issues;
 }
 

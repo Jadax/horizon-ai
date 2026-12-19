@@ -52,8 +52,9 @@ async function updatePosterior({ dimension, armKey, niche, success }) {
 
 export async function runWeeklyLearning(now = new Date()) {
   const runWeek = weekStart(now);
-  const { data: existing } = await supabase.from("learning_runs").select("status").eq("week_start", runWeek).maybeSingle();
-  if (existing?.status === "completed") return { skipped: true, weekStart: runWeek };
+  // Runs daily (not once-per-week): each pass processes newly-matured outcomes
+  // and updates the same weekly report row, so the learner starts adapting as
+  // soon as the first videos have a week of stats instead of waiting.
   await supabase.from("learning_runs").upsert({ week_start: runWeek, status: "running", started_at: now.toISOString() }, { onConflict: "week_start" });
 
   try {
@@ -73,7 +74,7 @@ export async function runWeeklyLearning(now = new Date()) {
     let observations = 0;
     for (const [niche, cohort] of Object.entries(byNiche)) {
       const historical = allByNiche[niche] || cohort;
-      if (historical.length < 3) continue;
+      if (historical.length < 1) continue;
       const baseline = median(historical.map(performanceScore));
       for (const job of cohort) {
         const score = performanceScore(job);

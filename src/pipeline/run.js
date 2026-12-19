@@ -23,7 +23,7 @@ import { notifyAwaitingApproval } from "../lib/telegram.js";
 // niche-appropriate film look per topic.
 const NICHE_FILM_DEFAULTS = [
   { match: /pet|cat|dog|animal|kitten|puppy|leo/i, caption: { color: "cream", fontsize: 68, style: "warm" }, musicEnergy: "Chill", petMode: true },
-  { match: /tech|ai|programming|coding|science|space|gadget/i, caption: { color: "white", fontsize: 60, style: "geometric" } },
+  { match: /tech|\bai\b|programming|coding|science|space|gadget/i, caption: { color: "white", fontsize: 60, style: "geometric" } },
   { match: /food|recipe|cook|baking|restaurant/i, caption: { color: "white", fontsize: 62, style: "rounded" } },
   { match: /motivat|self.?improve|discipline|mindset|success|fitness|gym/i, caption: { color: "white", fontsize: 64, style: "impact" } },
   { match: /finance|money|invest|stock|bitcoin|crypto|trading|business|entrepreneur/i, caption: { color: "yellow", fontsize: 60, style: "geometric" } },
@@ -38,7 +38,9 @@ function applyNicheDefaults(basePreset, nicheName) {
   if (!entry) return basePreset;
   const out = { ...basePreset };
   if (entry.caption) {
-    out.caption = { ...(out.caption || {}), ...entry.caption };
+    // Defaults fill gaps only — an explicit dashboard/API caption setting
+    // (e.g. fontsize 68 impact) must win over the preset table.
+    out.caption = { ...entry.caption, ...(out.caption || {}) };
   }
   if (entry.musicEnergy && out.musicEnergy === undefined) out.musicEnergy = entry.musicEnergy;
   if (entry.petMode && out.petMode === undefined) out.petMode = true;
@@ -123,8 +125,8 @@ async function runPipelineForNicheBody(niche) {
       };
       const effectiveNiche = {
         ...niche,
-        target_duration_min_seconds: Math.max(15, decision.target_duration_seconds - 6),
-        target_duration_max_seconds: decision.target_duration_seconds + 4,
+        target_duration_min_seconds: Math.max(20, decision.target_duration_seconds - 3),
+        target_duration_max_seconds: decision.target_duration_seconds + 5,
       };
 
       await updateJob(jobId, {
@@ -225,7 +227,7 @@ async function runPipelineForNicheBody(niche) {
     // SEO split (stolen from Fully-Automated-YouTube-Channel): agent2 embeds
     // title_keywords (the top search terms people actually use) in the title —
     // merge them into the upload tags so the title keywords rank as tags too.
-    const uploadTags = [...new Set([...(scriptOut.title_keywords || []), ...(scriptOut.tags || [])])];
+    const uploadTags = [...new Set([...(scriptOut.tags || []), ...(scriptOut.title_keywords || [])])];
 
     // ── Agent 3: voiceover + music ──
     // Top-creator voice matching: prefer the niche's pinned Gemini voice
@@ -252,6 +254,12 @@ async function runPipelineForNicheBody(niche) {
       script: scriptOut.script,
       niche: niche.niche_name,
     });
+    // CC-BY/NCS library tracks require credit in the description — the music
+    // picker computed attribution_text since day one but nothing ever appended
+    // it to the upload metadata.
+    if (musicTrack?.attribution_text) {
+      scriptOut.description = `${scriptOut.description}\n\nMusic: ${musicTrack.attribution_text}`;
+    }
     await updateJob(jobId, {
       voiceover_url: voiceoverUrl,
       voiceover_words: words,
@@ -260,6 +268,7 @@ async function runPipelineForNicheBody(niche) {
       calculated_trim_points: cuts,
       music_track_id: musicTrack?.id || null,
       music_track_url: musicTrack?.track_url || null,
+      description: scriptOut.description,
       preset_snapshot: preset,
       status: "Rendering",
       ...usage,
@@ -375,7 +384,7 @@ async function runPipelineForNicheBody(niche) {
         target_region: primary?.result?.region,
         publish_schedule: primary?.result?.publishAt?.toISOString(),
         published_to: results.map((r) => ({ channel: r.channel, videoId: r.result?.videoId })),
-        status: primary?.result?.success ? "Scheduled" : "Rendered",
+        status: primary?.result?.success ? (primary.result.published ? "Published" : "Scheduled") : "Rendered",
       });
     } else {
       await logEvent("Pipeline", `Autopilot OFF — job ${jobId} awaiting manual approval`, { jobId });
@@ -399,7 +408,8 @@ async function runPipelineForNicheBody(niche) {
     await logEvent("Pipeline", `✓ ${niche.niche_name} run complete`, { jobId });
     return jobId;
   } catch (err) {
-    await logEvent("Pipeline", `✗ ${niche.niche_name} failed: ${err.message}`, { jobId, level: "error" });
+    const where = String(err.stack || "").split("\n").slice(1, 4).map((s) => s.trim()).join(" <- ");
+    await logEvent("Pipeline", `✗ ${niche.niche_name} failed: ${err.message}${where ? ` [${where}]` : ""}`, { jobId, level: "error" });
     await updateJob(jobId, { status: "Failed", error: err.message });
     return jobId;
   }
@@ -616,7 +626,7 @@ async function runVariantShorts({ niche, jobId, preset, payload, words, duration
           publish_package: vPackage,
           youtube_video_id: up?.videoId || null,
           publish_schedule: up?.publishAt?.toISOString(),
-          status: up?.success ? "Scheduled" : "Rendered",
+          status: up?.success ? (up.published ? "Published" : "Scheduled") : "Rendered",
         });
       } else {
         await updateJob(vJobId, { rendered_video_url: renderResult.url, publish_package: vPackage, status: "Awaiting Approval" });

@@ -33,7 +33,23 @@ function splitScriptForTTS(script) {
         }
     }
     if (current.trim()) chunks.push(current.trim());
-    return chunks;
+    // Safety net: a punctuation-light model output can yield one >280-char
+    // chunk; Gemini TTS truncates beyond its ceiling, so hard-split any such
+    // chunk on word/comment boundaries.
+    const bounded = [];
+    for (const chunk of chunks) {
+        if (chunk.length <= TTS_CHUNK_MAX_CHARS) { bounded.push(chunk); continue; }
+        let rest = chunk;
+        while (rest.length > TTS_CHUNK_MAX_CHARS) {
+            const slice = rest.slice(0, TTS_CHUNK_MAX_CHARS);
+            const cut = Math.max(slice.lastIndexOf(", "), slice.lastIndexOf(" "));
+            const at = cut > TTS_CHUNK_MAX_CHARS * 0.5 ? cut + 1 : TTS_CHUNK_MAX_CHARS;
+            bounded.push(rest.slice(0, at).trim());
+            rest = rest.slice(at).trim();
+        }
+        if (rest) bounded.push(rest);
+    }
+    return bounded;
 }
 
 async function concatAudioBuffers(buffers) {
@@ -85,40 +101,84 @@ export async function synthesizeVoiceover(script, voiceId, jobId, expectedMaxSec
     await logEvent("Agent 3", `Synthesizing voiceover using free TTS (${config.ttsEngine})...`, { jobId });
 
     try {
-        // Escalation ladder: chunked synthesis twice (chunking alone removes
-        // the early-stop failure mode on long inputs), then gTTS for the
-        // whole script as the engine of last resort — robotic beats a dead
-        // run. Attempts 1-2 align STRICTLY (no proportional-timing rescue):
-        // if the primary engine truncated the audio, strict alignment is
-        // what notices, and the old code's retry condition matched an error
-        // string nothing ever threw, so attempts 2-3 were unreachable dead
-        // code and truncated audio sailed through with fake even timing.
+        // Build word timings that are guaranteed to match the REAL synthesized
+        // audio duration. Gemini's audio transcriber returns timestamps on its
+        // own estimated clock (~1.5x slower than the actual Gemini TTS voice)
+        // and can fail on longer tracks, so its relative timings are rescaled
+        // to the measured chunk duration; if transcription is unavailable a
+        // character-weighted proportional split is used instead. Each
+        // narration chunk is synthesized separately and trimmed BEFORE it is
+        // measured, so offsets stay exact in the concatenated voiceover.
+        const timedWordsForChunk = (chunkText, rawWords, partDur, offset) => {
+            const textWords = String(chunkText).split(/\s+/).filter(Boolean);
+            let mapped = [];
+            if (Array.isArray(rawWords) && rawWords.length && rawWords.at(-1).end > 0) {
+                const countRatio = Math.abs(rawWords.length - textWords.length) / Math.max(1, textWords.length);
+                if (countRatio <= 0.35) {
+                    const lastEnd = rawWords.at(-1).end;
+                    const scale = partDur > 0 && lastEnd > 0 ? partDur / lastEnd : 1;
+                    mapped = rawWords.map((w) => ({ word: w.word, start: Math.max(0, w.start * scale), end: Math.max(0, w.end * scale) }));
+                }
+            }
+            if (!mapped.length) {
+                const weights = textWords.map((w) => Math.max(2, String(w).replace(/[^a-z0-9]/gi, "").length + 1));
+                const total = weights.reduce((s, n) => s + n, 0) || 1;
+                let cursor = 0;
+                mapped = textWords.map((w, i) => {
+                    const share = partDur * (weights[i] / total);
+                    const start = cursor; cursor += share;
+                    return { word: w, start, end: cursor };
+                });
+            }
+            return mapped
+                .map((w) => ({
+                    word: w.word,
+                    start: Number((offset + w.start).toFixed(3)),
+                    end: Number((offset + Math.max(w.start + 0.01, Math.min(partDur || w.end || 10, w.end))).toFixed(3)),
+                }))
+                .filter((w) => w.end > w.start);
+        };
+
         const chunks = splitScriptForTTS(script);
         let audioBuffer, words;
         for (let attempt = 1; ; attempt++) {
             if (attempt >= 3) {
-                await logEvent("Agent 3", `Falling back to gtts for this run (primary engine kept failing alignment)`, { jobId, level: "warn" });
-                audioBuffer = await synthesizeSpeech(script, voiceId, { speed: 1.0, lang, engine: 'gtts' });
-            } else {
+                await logEvent("Agent 3", `Falling back to gtts for this run (primary engine unavailable)`, { jobId, level: "warn" });
+                let gttsAudio = await synthesizeSpeech(script, voiceId, { speed: 1.0, lang, engine: 'gtts' });
+                gttsAudio = await removeSilence(gttsAudio);
+                const wholeDur = (await probeAudioDuration(gttsAudio)) || (script.split(/\s+/).length / 1.7);
+                words = timedWordsForChunk(script, null, wholeDur, 0);
+                audioBuffer = gttsAudio;
+                break;
+            }
+            try {
                 const parts = [];
+                const alignedWords = [];
+                let offset = 0;
                 for (const chunk of chunks) {
                     // options.engine lets a caller pin a specific engine (e.g.
                     // Leo pinning the cloned ElevenLabs voice) without
-                    // changing the global TTS_ENGINE default.
-                    parts.push(await synthesizeSpeech(chunk, voiceId, { speed: 1.0, lang, engine: options.engine }));
+                    // changing the global TTS_ENGINE default. noFallback keeps
+                    // a transient error from silently mixing a robotic gTTS
+                    // chunk into a Gemini-voiced script.
+                    let part = await synthesizeSpeech(chunk, voiceId, { speed: 1.0, lang, engine: options.engine, noFallback: true });
+                    part = await removeSilence(part);
+                    const partDur = (await probeAudioDuration(part)) || (chunk.split(/\s+/).length / 1.7);
+                    let rawWords = null;
+                    try { rawWords = await transcribeWords(part, { referenceScript: chunk }); } catch { /* proportional fallback below */ }
+                    alignedWords.push(...timedWordsForChunk(chunk, rawWords, partDur, offset));
+                    offset += partDur;
+                    parts.push(part);
                 }
                 audioBuffer = await concatAudioBuffers(parts);
-                audioBuffer = await removeSilence(audioBuffer);
-            }
-            try {
-                words = await alignGeneratedSpeech(audioBuffer, script, jobId, { strict: attempt < 3 });
+                words = alignedWords;
                 break;
             } catch (err) {
-                if (attempt >= 3) throw err;
-                await logEvent("Agent 3", `TTS output failed verification (attempt ${attempt}/3, ${chunks.length} chunk(s)): ${err.message} — retrying`, { jobId, level: "warn" });
+                await logEvent("Agent 3", `Primary TTS attempt ${attempt}/2 failed: ${err.message} — retrying`, { jobId, level: "warn" });
+                await new Promise((r) => setTimeout(r, 2500));
             }
         }
-        if (!words.length) throw new Error("TTS alignment produced no word timestamps");
+        if (!words.length) throw new Error("TTS produced no word timestamps");
         const duration = words[words.length - 1].end;
 
         const path = `voiceovers/${jobId}.mp3`;
@@ -251,20 +311,20 @@ export async function pickMusic(energyLevel, jobId, brief = {}) {
             return null;
         });
         if (found) {
-            await supabase
-                .from("music_library")
-                .insert({
-                    title: found.title,
-                    track_url: found.track_url,
-                    energy_level: energyLevel,
-                    mood_tags: [...(found.mood_tags || []), `source:${found.source}`],
-                    genre: found.genre,
-                    bpm: found.bpm,
-                    instrumental: true,
-                    license: `${found.license} | content_id_safe: ${found.contentIdSafe}`,
-                })
-                .then(() => {})
-                .catch(() => {});
+            try {
+                await supabase
+                    .from("music_library")
+                    .insert({
+                        title: found.title,
+                        track_url: found.track_url,
+                        energy_level: energyLevel,
+                        mood_tags: [...(found.mood_tags || []), `source:${found.source}`],
+                        genre: found.genre,
+                        bpm: found.bpm,
+                        instrumental: true,
+                        license: `${found.license} | content_id_safe: ${found.contentIdSafe}`,
+                    });
+            } catch { /* library caching is best-effort */ }
             return found;
         }
         await logEvent("Agent 3", `No ${energyLevel} music found anywhere — rendering without music`, { jobId, level: "warn" });
@@ -285,9 +345,20 @@ export async function pickMusic(energyLevel, jobId, brief = {}) {
         score += Number.isFinite(Number(track.bpm)) && Number(track.bpm) >= bpmLow && Number(track.bpm) <= bpmHigh ? 2 : 0;
         score += track.instrumental === true ? 1 : 0;
 
-        // Content ID safety bonus: safe tracks get +5, unknown license gets +0
-        const safety = verifyContentIdSafety({ license: track.license, source: track.source, title: track.title });
-        score += safety.safe ? 5 : 0;
+        // Content-ID safety: verified-safe tracks get a strong bonus, unknown
+        // licenses are pushed to the bottom — a Content ID claim mutes the
+        // whole video in every country, far worse than a slightly less
+        // "perfect" bed.
+        // The music_library table predates a license column; verified-license
+        // metadata lives in mood_tags (existing text[] column) as
+        // "content_id_safe" + optional "attribution_<credit>".
+        const safeTag = moods.includes("content_id_safe");
+        const attrTag = (Array.isArray(track.mood_tags) ? track.mood_tags : []).find((t) => /^attribution_/i.test(String(t)));
+        const pseudoLicense = track.license || track.license_note || (safeTag
+          ? `content_id_safe: true${attrTag ? ` | attribution: ${String(attrTag).replace(/^attribution_/i, "")}` : ""}`
+          : "");
+        const safety = verifyContentIdSafety({ license: pseudoLicense, source: track.source, title: track.title });
+        score += safety.safe ? 8 : -100;
 
         return { track, score: score + Math.random() * 0.25, safe: safety.safe, attribution: safety.attribution };
     });
@@ -295,12 +366,9 @@ export async function pickMusic(energyLevel, jobId, brief = {}) {
     scored.sort((a, b) => b.score - a.score);
     const winner = scored[0];
 
-    // Warn if the best match has Content ID risk
     if (!winner.safe) {
-        await logEvent("Agent 3",
-            `Music warning: "${winner.track.title || "untitled"}" has unverified license — may trigger Content ID`,
-            { jobId, level: "warn" }
-        );
+        await logEvent("Agent 3", `No license-verified ${energyLevel} track in music_library — rendering without music instead of risking a Content ID claim`, { jobId, level: "warn" });
+        return null;
     }
 
     await logEvent(

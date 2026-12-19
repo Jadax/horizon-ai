@@ -68,7 +68,10 @@ channelAuthRouter.get("/auth/youtube/start", (req, res) => {
   const url = oauth2.generateAuthUrl({
     access_type: "offline",
     prompt: "consent",
-    scope: ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"],
+    scope: [
+      "https://www.googleapis.com/auth/youtube.force-ssl",
+      "https://www.googleapis.com/auth/yt-analytics.readonly",
+    ],
     state: issueState(channelKey, label),
   });
   res.redirect(url);

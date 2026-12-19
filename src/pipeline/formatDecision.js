@@ -149,7 +149,7 @@ export async function decideFormat(niche, topic, jobId) {
       temperature: 0.3,
       label: "formatDecision",
       messages: [
-        { role: "system", content: FORMAT_SYSTEM },
+        { role: "system", content: formatSystemFor(niche.niche_name) },
         {
           role: "user",
           content: JSON.stringify({
@@ -188,6 +188,11 @@ export async function decideFormat(niche, topic, jobId) {
     const validPresets = ["neon_tech", "teal_gold", "red_yellow", "purple_crimson", "coral_emerald", "warm_gold", "bright_clean", "moody_cinematic", "classic_white"];
     if (!validPresets.includes(decision.color_preset)) {
       decision.color_preset = "classic_white";
+    }
+    // A channel's look should stay recognisable video-to-video: an explicit
+    // editing_style_preset.colorPreset pins the grade over per-topic choice.
+    if (validPresets.includes(niche.editing_style_preset?.colorPreset)) {
+      decision.color_preset = niche.editing_style_preset.colorPreset;
     }
     decision._usage = { tokens: res.tokens || 0 };
 

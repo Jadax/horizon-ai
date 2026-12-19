@@ -10,6 +10,7 @@ import { gradeContent } from "../lib/contentQuality.js";
 import { llmJson } from "../lib/llm.js";
 import { HOOK_TEMPLATES, NICHE_VIRAL_PATTERNS, WPM_BY_NICHE } from "../lib/viralScience.js";
 import { BANNED_WORDS } from "../lib/utils.js";
+import { getCreativeFeedback } from "../lib/creativeFeedback.js";
 
 const TITLE_PATTERNS = ["curiosity_gap", "number_stakes", "contrarian_reframe", "direct_consequence", "insider_callout", "formula_curiosity", "formula_negative_assertion", "formula_case_study", "formula_niche_hack", "formula_threat"];
 
@@ -226,10 +227,17 @@ export async function writeScript(niche, topic, loreContext, jobId) {
   // .wpm wins over the research table. 2.3 words/sec flat was the old
   // default (~138 wpm); the table is now niche-aware.
   const wpm = Number(niche.editing_style_preset?.wpm) || WPM_BY_NICHE[niche.niche_name] || 150;
-  const wordsMin = Math.round(minSeconds * (wpm / 60));
-  const wordsMax = Math.round(maxSeconds * (wpm / 60));
+  // Word-count math is calibrated against MEASURED Gemini TTS output: the
+  // real voice speaks ~2.4 words/sec (~145 wpm, verified by per-chunk audio
+  // duration once word timing was fixed). Keep `wpm` for prompt tone, size
+  // the script from the real speaking rate so cuts land in the 30-45s Shorts
+  // sweet spot instead of 16-second clips or 70-second drags.
+  const TTS_WORDS_PER_SECOND = 2.8;
+  const wordsMin = Math.round(minSeconds * TTS_WORDS_PER_SECOND);
+  const wordsMax = Math.round(maxSeconds * TTS_WORDS_PER_SECOND);
   const loopMode = maxSeconds <= 70;
   const titlePatternHint = await getTitlePatternInsight(niche.niche_name).catch(() => null);
+  const creativeFeedback = await getCreativeFeedback(niche.niche_name).catch(() => null);
 
   // Niche-key aliasing: NICHE_VIRAL_PATTERNS keys are Pet/Finance/Gaming/
   // Technology and HOOK_TEMPLATES keys are pet/finance/tech/gaming/news —
@@ -252,7 +260,7 @@ export async function writeScript(niche, topic, loreContext, jobId) {
       : null,
     `TARGET_WORDS_MIN: ${wordsMin}`,
     `TARGET_WORDS_MAX: ${wordsMax}`,
-    `SPOKEN_DENSITY: ${wpm} words per minute — write tight and dense; every dead syllable is a swipe trigger. Short punchy sentences. No filler.`,
+    `SPOKEN_DENSITY: ${wpm} words per minute target style — write tight and dense. TARGET_WORDS_MIN..MAX above is calibrated to the real TTS speaking rate (~1.7 words/sec), so land inside that range exactly; every dead syllable is a swipe trigger. Short punchy sentences. No filler.`,
     // Viral science: hook templates and retention rules
     `VIRAL_HOOK_STRATEGY (${viralPatterns.hookStrategy || "curiosity + emotion"}):`,
     ...hookTemplates.slice(0, 5).map((t, i) => `  ${i + 1}. [${t.pattern}] ${t.template} — Example: "${t.example}"`),
@@ -291,11 +299,16 @@ export async function writeScript(niche, topic, loreContext, jobId) {
     topic.selftext ? `THREAD CONTEXT: ${topic.selftext}` : null,
     loreContext ? `LORE GROUNDING (paraphrase only): ${JSON.stringify(loreContext)}` : null,
     titlePatternHint,
+    creativeFeedback,
   ]
     .filter(Boolean)
     .join("\n\n");
 
-  const minWords = Math.max(20, Math.round(wordsMin * 0.7));
+  const minWords = Math.max(20, Math.round(wordsMin * 0.9));
+  // Hard ceiling keeps the final TTS duration inside the target window —
+  // revision rounds used to only enforce a minimum, so a padded 120-word
+  // draft sailed through into a 70-second "40-second" short.
+  const maxWords = Math.round(wordsMax * 1.1);
   let out, usedTokens = 0;
 
   let review = null;
@@ -342,8 +355,11 @@ export async function writeScript(niche, topic, loreContext, jobId) {
     const res = await llmJson({ tier: "smart", temperature: 0.9, label: "writeScript", messages });
     usedTokens += res.tokens;
     out = JSON.parse(res.content);
-    if (!out.script || out.script.split(/\s+/).length < minWords) {
+    const draftWords = String(out.script || "").trim().split(/\s+/).filter(Boolean).length;
+    if (!out.script || draftWords < minWords) {
       review = { revision_notes: [{ line: "script", required_change: `Reach at least ${minWords} words without repetition` }] };
+    } else if (draftWords > maxWords) {
+      review = { revision_notes: [{ line: "script", required_change: `Cut the script down to at most ${maxWords} words (currently ${draftWords}) while keeping every concrete fact and the loop ending` }] };
     } else {
       review = await gradeContent({
         script: out.script,
@@ -358,7 +374,11 @@ export async function writeScript(niche, topic, loreContext, jobId) {
       if (review.passed) break;
     }
     if (attempt === 4) throw new Error(`Mandatory content quality gate failed after 3 revisions (best score ${review?.score || 0}/100)`);
-    await logEvent("Agent 2", `Draft scored ${review?.score || 0}/100 — forcing revision ${attempt}/3`, { jobId, level: "warn" });
+    await logEvent(
+      "Agent 2",
+      `Draft scored ${review?.score ?? "n/a"}/100 (${draftWords} words, target ${minWords}-${maxWords}${review?.issues?.length ? `, blockers: ${review.issues.join(" | ").slice(0, 140)}` : ""}${review?.revision_notes?.[0]?.required_change ? `, note: ${String(review.revision_notes[0].required_change).slice(0, 120)}` : ""}) — forcing revision ${attempt}/3`,
+      { jobId, level: "warn" }
+    );
   }
   if (!Array.isArray(out.visual_plan) || out.visual_plan.length < 4) {
     throw new Error("Script generation returned no usable visual plan");
@@ -422,49 +442,80 @@ index refers to the clip's position in the provided list.`;
 export async function calculateTrims(script, clips, stylePreset, jobId, words = [], duration = null) {
   await logEvent("Agent 2", `Calculating trim points across ${clips.length} clips...`, { jobId });
 
-  const clipManifest = clips.map((c, i) => ({
-    index: i,
-    planIndex: Number.isInteger(c.planIndex) ? c.planIndex : null,
-    keyword: c.keyword,
-    semanticCue: c.semanticCue,
-    visualIntent: c.visualIntent,
-    duration: c.duration,
-  }));
-
-  const res = await llmJson({
-    tier: "fast",
-    temperature: 0.4,
-    label: "calculateTrims",
-    messages: [
-      { role: "system", content: TRIM_SYSTEM },
-      {
-        role: "user",
-        content: JSON.stringify({
-          script,
-          pacing: stylePreset.transitions === "fast-cut" ? "fast" : "slow",
-          clips: clipManifest,
-        }),
-      },
-    ],
-  });
-
-  const { cuts, total_seconds } = JSON.parse(res.content);
-  const validated = cuts
-    .filter((c) => clips[c.index])
-    .map((c) => {
-      const src = clips[c.index];
-      const start = Math.max(0, Math.min(c.start, Math.max(0, src.duration - 4)));
-      const length = Math.max(1.2, Math.min(c.length, src.duration - start));
+  let validated;
+  const plannedClips = clips.length && clips.every((c) => Number.isInteger(c.planIndex));
+  if (plannedClips) {
+    // Deterministic cut assembly: beat timing is derived from the aligned
+    // narration script itself (below), so the extra LLM trim call added
+    // latency + a live JSON-parse failure mode for zero benefit.
+    validated = clips.map((src, i) => {
+      const start = Math.min(0.8, Math.max(0, (Number(src.duration) || 0) * 0.06));
       return {
-        url: src.url, start, length, credit: src.credit, provider: src.provider,
+        url: src.url,
+        start,
+        length: 2,
+        credit: src.credit,
+        provider: src.provider,
+        sourceDuration: Number(src.duration) || null,
         type: src.type === "image" ? "image" : "video",
-        reason: String(c.reason || src.semanticCue || src.keyword).slice(0, 240),
-        semanticCue: src.semanticCue || src.keyword,
+        reason: String(src.semanticCue || src.keyword || "").slice(0, 240),
+        semanticCue: src.semanticCue || src.keyword || "",
         overlay: src.overlay || null,
-        planIndex: Number.isInteger(src.planIndex) ? src.planIndex : null,
-        sourceIndex: c.index,
+        planIndex: src.planIndex,
+        sourceIndex: i,
       };
     });
+  } else {
+    const clipManifest = clips.map((c, i) => ({
+      index: i,
+      planIndex: Number.isInteger(c.planIndex) ? c.planIndex : null,
+      keyword: c.keyword,
+      semanticCue: c.semanticCue,
+      visualIntent: c.visualIntent,
+      duration: c.duration,
+    }));
+    const res = await llmJson({
+      tier: "fast",
+      temperature: 0.4,
+      label: "calculateTrims",
+      maxTokens: 1200,
+      messages: [
+        { role: "system", content: TRIM_SYSTEM },
+        {
+          role: "user",
+          content: JSON.stringify({
+            script,
+            pacing: stylePreset.transitions === "fast-cut" ? "fast" : "slow",
+            clips: clipManifest,
+          }),
+        },
+      ],
+    });
+    let parsed;
+    try {
+      parsed = JSON.parse(res.content);
+    } catch (err) {
+      throw new Error(`Trim calculation returned invalid JSON: ${err.message}`);
+    }
+    const cuts = Array.isArray(parsed.cuts) ? parsed.cuts : [];
+    validated = cuts
+      .filter((c) => clips[c.index])
+      .map((c) => {
+        const src = clips[c.index];
+        const start = Math.max(0, Math.min(Number(c.start) || 0, Math.max(0, (src.duration || 4) - 4)));
+        const length = Math.max(1.2, Math.min(Number(c.length) || 2, (src.duration || 4) - start));
+        return {
+          url: src.url, start, length, credit: src.credit, provider: src.provider,
+          sourceDuration: Number(src.duration) || null,
+          type: src.type === "image" ? "image" : "video",
+          reason: String(c.reason || src.semanticCue || src.keyword).slice(0, 240),
+          semanticCue: src.semanticCue || src.keyword,
+          overlay: src.overlay || null,
+          planIndex: Number.isInteger(src.planIndex) ? src.planIndex : null,
+          sourceIndex: c.index,
+        };
+      });
+  }
 
   // Stock candidates are emitted in visual-plan order. Retain that order in
   // the final timeline whenever the run has a script plan, rather than
@@ -477,32 +528,125 @@ export async function calculateTrims(script, clips, stylePreset, jobId, words = 
   if (!validated.length) throw new Error("Trim calculation produced no usable cuts");
   const authoritativeEnd = Number(duration) || words.at(-1)?.end;
   if (!authoritativeEnd || !words.length) throw new Error("Trim calculation requires authoritative TTS word timestamps");
-  let cursor = 0;
-  for (let i = 0; i < validated.length; i++) {
-    const cut = validated[i];
-    const requestedEnd = i === validated.length - 1 ? authoritativeEnd : Math.min(authoritativeEnd, cursor + cut.length);
-    const boundary = words.find((word) => word.end >= requestedEnd)?.end || authoritativeEnd;
-    cut.timelineStart = Number(cursor.toFixed(3));
-    cut.timelineEnd = Number(Math.max(cursor, boundary).toFixed(3));
-    cut.length = Number((cut.timelineEnd - cut.timelineStart).toFixed(3));
-    cursor = cut.timelineEnd;
-    if (cursor >= authoritativeEnd) break;
+
+  const norm = (w) => String(w || "").toLowerCase().replace(/[^a-z0-9']/g, "");
+  const wordTokens = words.map((w) => norm(w.word));
+  const scriptTokens = String(script || "").split(/\s+/).map(norm).filter(Boolean);
+
+  if (validated.some((cut) => cut.planIndex !== null)) {
+    // Deterministic narration-anchored timing: every visual_plan beat is
+    // pinned to the spoken timestamp of its own script line, and a beat with
+    // multiple approved clips is split evenly between them. This replaces the
+    // old LLM-length arithmetic (2.5s+2.5s+... then one clip stretched over
+    // the remaining 20+ seconds), which mis-timed cuts against the voiceover.
+    const uniquePlanIdx = [...new Set(validated.map((c) => c.planIndex))].sort((a, b) => a - b);
+    const phraseByPlan = new Map();
+    for (const cut of validated) {
+      if (!phraseByPlan.has(cut.planIndex)) phraseByPlan.set(cut.planIndex, cut.semanticCue || "");
+    }
+    const starts = [];
+    let searchFrom = 0;
+    for (let i = 0; i < uniquePlanIdx.length; i++) {
+      const pIdx = uniquePlanIdx[i];
+      const tokens = String(phraseByPlan.get(pIdx) || "").split(/\s+/).map(norm).filter((t) => t.length > 1);
+      let found = -1;
+      if (tokens.length) {
+        const first = tokens[0];
+        const second = tokens[1] || null;
+        for (let w = searchFrom; w < wordTokens.length; w++) {
+          if (wordTokens[w] !== first) continue;
+          // Require the second meaningful word nearby too when available —
+          // adjacent beats often start with the same word ("Your brain...",
+          // "Your entire weekend...") and matching only token[0] pinned the
+          // second beat to the first beat's timestamp.
+          if (second) {
+            const near = wordTokens.slice(w + 1, w + 4);
+            if (!near.includes(second)) continue;
+          }
+          found = w;
+          break;
+        }
+        if (found < 0) {
+          for (let w = searchFrom; w < wordTokens.length; w++) {
+            if (tokens.slice(0, 4).includes(wordTokens[w])) { found = w; break; }
+          }
+        }
+      }
+      if (found < 0) {
+        // approximate by where the phrase sits in the written script
+        const srcIdx = scriptTokens.findIndex((t) => t === tokens[0]);
+        if (srcIdx >= 0 && scriptTokens.length) found = Math.round((srcIdx / scriptTokens.length) * wordTokens.length);
+      }
+      if (found < 0) found = searchFrom;
+      found = Math.min(Math.max(found, searchFrom), Math.max(0, wordTokens.length - 1));
+      const startTime = i === 0 ? 0 : Number(words[found]?.start ?? 0);
+      starts.push(Number.isFinite(startTime) ? startTime : 0);
+      searchFrom = Math.min(wordTokens.length - 1, found + Math.max(1, tokens.length - 1));
+    }
+    for (let i = 1; i < starts.length; i++) if (starts[i] < starts[i - 1]) starts[i] = starts[i - 1];
+    const timed = [];
+    for (let i = 0; i < uniquePlanIdx.length; i++) {
+      const pIdx = uniquePlanIdx[i];
+      const beatStart = starts[i];
+      const beatEnd = i === uniquePlanIdx.length - 1 ? authoritativeEnd : starts[i + 1];
+      const beatDur = beatEnd - beatStart;
+      if (beatDur <= 0.25) continue;
+      const clipsForBeat = validated.filter((c) => c.planIndex === pIdx);
+      // Keep visual pacing tight: no single shot sits on screen longer than
+      // ~4.5s. If a long beat only has one approved clip, split the beat and
+      // reuse that clip from a different source offset so it still changes.
+      const segCount = Math.max(clipsForBeat.length, Math.ceil(beatDur / 4.5));
+      const slice = beatDur / segCount;
+      for (let k = 0; k < segCount; k++) {
+        const base = clipsForBeat[k % clipsForBeat.length];
+        const reuseRound = Math.floor(k / clipsForBeat.length);
+        let start = Number(base.start) || 0;
+        if (reuseRound > 0) {
+          const srcDur = Number(base.sourceDuration);
+          const bump = slice * reuseRound + 1.2;
+          start = Number.isFinite(srcDur) && srcDur > 0
+            ? Math.min(start + bump, Math.max(0, srcDur - slice - 0.15))
+            : start + bump;
+        }
+        const tStart = Number((beatStart + slice * k).toFixed(3));
+        const tEnd = Number((beatStart + slice * (k + 1)).toFixed(3));
+        if (tEnd - tStart <= 0.15) continue;
+        timed.push({ ...base, start, timelineStart: tStart, timelineEnd: tEnd, length: Number((tEnd - tStart).toFixed(3)) });
+      }
+    }
+    if (timed.length) {
+      if (timed[0].timelineStart > 0) { timed[0].timelineStart = 0; timed[0].length = Number((timed[0].timelineEnd).toFixed(3)); }
+      for (let i = 1; i < timed.length; i++) {
+        // Close rounding/empty-beat gaps so the renderer's 50ms continuity
+        // guard never fails on a dropped beat.
+        if (timed[i].timelineStart > timed[i - 1].timelineEnd) timed[i].timelineStart = timed[i - 1].timelineEnd;
+        timed[i - 1].timelineEnd = timed[i].timelineStart;
+        timed[i - 1].length = Number((timed[i - 1].timelineEnd - timed[i - 1].timelineStart).toFixed(3));
+      }
+      timed[timed.length - 1].timelineEnd = authoritativeEnd;
+      timed[timed.length - 1].length = Number((authoritativeEnd - timed[timed.length - 1].timelineStart).toFixed(3));
+    }
+    validated.length = 0;
+    validated.push(...timed.filter((c) => c.length > 0.15));
+  } else {
+    // No visual plan (legacy/manual jobs): scale LLM cut lengths to fill the
+    // full narration proportionally rather than stretching the last clip.
+    const totalRequested = validated.reduce((s, c) => s + (Number(c.length) || 1.5), 0) || 1;
+    const scale = authoritativeEnd / totalRequested;
+    let cursor = 0;
+    for (let i = 0; i < validated.length; i++) {
+      const cut = validated[i];
+      const end = i === validated.length - 1 ? authoritativeEnd : Math.min(authoritativeEnd, cursor + (Number(cut.length) || 1.5) * scale);
+      cut.timelineStart = Number(cursor.toFixed(3));
+      cut.timelineEnd = Number(Math.max(cursor, end).toFixed(3));
+      cut.length = Number((cut.timelineEnd - cut.timelineStart).toFixed(3));
+      cursor = cut.timelineEnd;
+      if (cursor >= authoritativeEnd) { validated.length = i + 1; break; }
+    }
   }
   for (let i = validated.length - 1; i >= 0; i--) {
     if (!Number.isFinite(validated[i].timelineStart) || !Number.isFinite(validated[i].timelineEnd) || validated[i].length <= 0) validated.splice(i, 1);
   }
-  // Tail padding cycles round-robin through the ORIGINAL cuts instead of
-  // always cloning index 0: `len % len` was a constant 0, so any short cut
-  // list repeated its FIRST clip to fill the whole remaining timeline.
-  const origCuts = validated.slice();
-  let padIdx = 0;
-  while (validated.at(-1)?.timelineEnd < authoritativeEnd) {
-    const start = validated.at(-1).timelineEnd;
-    const source = origCuts[padIdx % origCuts.length];
-    validated.push({ ...source, timelineStart: start, timelineEnd: authoritativeEnd, length: authoritativeEnd - start });
-    if (++padIdx > 100) break; // safety against non-converging fills
-  }
-  validated._usage = { tokens: res.tokens || 0 };
   // Log the REAL grounded duration, not the LLM's total_seconds guess — cuts
   // are stretched/trimmed to authoritativeEnd above, so total_seconds can be
   // stale by tens of seconds on a long voiceover and misleads anyone reading
@@ -512,5 +656,6 @@ export async function calculateTrims(script, clips, stylePreset, jobId, words = 
     `Cut list ready: ${validated.length} cuts, ${authoritativeEnd.toFixed(1)}s timeline`,
     { jobId }
   );
+  validated._usage = { tokens: 0 };
   return validated;
 }

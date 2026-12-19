@@ -148,10 +148,18 @@ export const config = {
   contentQualityThreshold: parseInt(process.env.CONTENT_QUALITY_THRESHOLD || "78", 10),
   subtitleSyncPrecisionMs: Math.min(50, parseInt(process.env.SUBTITLE_SYNC_PRECISION_MS || "50", 10)),
   publishPlatforms: parseArrayEnv("PUBLISH_PLATFORMS", ["youtube"]),
-  
+  // Publish straight to YouTube as public on upload (default) instead of
+  // staging as private for a future publishAt slot — Shorts distribution is
+  // driven by the first hours of engagement, and queued private uploads were
+  // part of why the channel had zero public output. Set false to restore the
+  // scheduled-regional-peak behavior.
+  publishImmediately: (process.env.PUBLISH_IMMEDIATELY ?? "true").toLowerCase() === "true",
+
   // ─── Affiliate (Optional) ──────────────────────────────────────────
   affiliate: {
-    trackingId: process.env.AFFILIATE_TRACKING_ID || null,
+    // Treat template placeholders ("your-tag-20") as unset so uploads never
+    // get fake affiliate links appended.
+    trackingId: process.env.AFFILIATE_TRACKING_ID && !/^your[-_]/i.test(process.env.AFFILIATE_TRACKING_ID) ? process.env.AFFILIATE_TRACKING_ID : null,
   },
 
   // ─── yt-dlp (free, open-source video downloader) ─────────────────────

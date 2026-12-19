@@ -1,6 +1,6 @@
 {
   "name": "horizon-ai-full",
-  "version": "3.18.0",
+  "version": "3.19.0",
   "description": "Complete viral video factory with integrated TTS & render + yt-dlp for owner content",
   "author": "Tushant Sharma",
   "license": "UNLICENSED",
@@ -10,6 +10,7 @@
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "pipeline:once": "node src/pipeline/run.js",
+    "daily": "node scripts/daily-run.mjs",
     "auth:youtube": "node src/lib/youtubeAuth.js",
     "music:sync": "node src/lib/musicSync.js",
     "music:brain": "node src/lib/musicBrain.js",

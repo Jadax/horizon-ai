@@ -15,23 +15,28 @@ function terms(...values) {
 }
 
 function youtubeTags({ niche, title, tags }) {
-  const roots = terms(niche, title, ...(tags || []));
-  const modifiers = ["explained", "facts", "story", "analysis", "guide", "shorts", "video", "today", "tips", "insights"];
-  const candidates = [...roots, ...(tags || [])];
-  for (const root of roots) {
-    for (const modifier of modifiers) candidates.push(`${root} ${modifier}`);
+  const roots = terms(niche, title, ...(tags || [])).filter((w) => w.length > 2);
+  const modifiers = ["explained", "facts", "story", "analysis", "guide", "video"];
+  // Curated LLM tags first (they are the real search terms), then derived
+  // phrases. YouTube rejects the whole upload ("invalid video keywords")
+  // when the serialized tag list exceeds 500 chars — this keeps it under 450
+  // with quotes/commas counted and removes illegal characters.
+  const curated = (tags || []).map((t) => String(t).trim()).filter((t) => t.length > 1 && t.length <= 50);
+  const candidates = [...curated, ...roots];
+  for (const root of roots) for (const modifier of modifiers) candidates.push(`${root} ${modifier}`);
+  for (let i = 0; i < roots.length && i < 10; i++) {
+    for (let j = i + 1; j < roots.length && j < 10; j++) candidates.push(`${roots[i]} ${roots[j]}`);
   }
-  for (let i = 0; i < roots.length; i++) {
-    for (let j = i + 1; j < roots.length; j++) candidates.push(`${roots[i]} ${roots[j]}`);
-  }
+  const seen = new Set();
   const output = [];
   let characters = 0;
-  const unique = [...new Set(candidates.map(String).map((value) => value.trim()).filter(Boolean))]
-    .sort((a, b) => a.length - b.length);
-  for (const tag of unique) {
-    if (output.length >= 60) break;
-    const added = tag.length + (output.length ? 1 : 0);
-    if (characters + added > 500) continue;
+  for (const raw of candidates) {
+    const tag = String(raw || "").replace(/[<>"]/g, "").trim();
+    const key = tag.toLowerCase();
+    if (tag.length < 2 || tag.length > 50 || seen.has(key)) continue;
+    const added = tag.length + 3; // quotes + comma counted by YouTube
+    if (characters + added > 450 || output.length >= 50) continue;
+    seen.add(key);
     output.push(tag);
     characters += added;
   }
@@ -65,7 +70,12 @@ export function buildPublishPackage({
   // kit): keeping phrases as single hashtags (#catvideos) beats splitting them
   // into bare words (#cat #videos) — YouTube indexes the first 3 exactly as
   // written. Niche pools add platform-specific trending tags on top below.
-  const hashtags = [...new Set((tags || []).map((tag) => `#${String(tag).replace(/[^a-z0-9]/gi, "")}`).filter((h) => h.length > 3))].slice(0, 8);
+  const GENERIC_HASHTAGS = /^#(shorts|video|videos|news|tips|facts|explained|story|today|way|just|kill|found|lab|life|world)$/i;
+  const hashtags = [...new Set(
+    (tags || [])
+      .map((tag) => `#${String(tag).replace(/[^a-z0-9]/gi, "")}`)
+      .filter((h) => h.length > 4 && !GENERIC_HASHTAGS.test(h))
+  )].slice(0, 8);
   const affiliates = monetizationEnabled && config.affiliate.trackingId ? matchAffiliateProducts(title, description, niche) : [];
   const insertionPoint = Math.max(0, Math.min(Math.round(duration * 0.65), Math.max(0, Math.round(duration) - 1)));
   const variants = {};
@@ -116,7 +126,7 @@ export function buildPublishPackage({
   }
 
   return {
-    video: { url: videoUrl, resolution: "1080x1920", duration_sec: Math.round(duration) },
+    video: { url: videoUrl, resolution: "1080x1920", duration_sec: Math.round(duration), thumbnailUrl: thumbnailUrl || coverVariants?.[0] || null, coverVariants: coverVariants || [] },
     subtitles: { url: subtitleUrl, sync_precision_ms: syncPrecisionMs },
     metadata: { title, description, hashtags, thumbnail: thumbnailUrl },
     platform_variants: variants,

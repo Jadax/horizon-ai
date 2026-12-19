@@ -21,6 +21,29 @@ const REGIONS = [
   { name: "United States", tzOffset: -5, peakHour: 17 },
 ];
 
+const YOUTUBE_CATEGORY_IDS = {
+  "Education": "27",
+  "Science & Technology": "28",
+  "Entertainment": "24",
+  "Gaming": "20",
+  "Howto & Style": "26",
+  "News & Politics": "25",
+  "People & Blogs": "22",
+};
+
+function youtubeCategoryId(nicheName, publishPackage) {
+  const n = String(nicheName || "").toLowerCase();
+  if (/explain|education|psych|histor|science/.test(n)) return "27";
+  const named = publishPackage?.platform_variants?.youtube?.category;
+  if (named && YOUTUBE_CATEGORY_IDS[named]) return YOUTUBE_CATEGORY_IDS[named];
+  if (/tech|ai|coding/.test(n)) return "28";
+  if (/game|gaming|lore/.test(n)) return "20";
+  if (/news/.test(n)) return "25";
+  if (/food|travel|style|aesthetic/.test(n)) return "26";
+  if (/finance|business/.test(n)) return "27";
+  return "24";
+}
+
 let regionCursor = 0;
 
 /**
@@ -131,7 +154,14 @@ export async function uploadScheduled({ videoUrl, title, description, tags, comm
   const { data: nicheRow } = niche
     ? await supabase.from("niche_configurations").select("editing_style_preset").eq("niche_name", niche).single()
     : { data: null };
-  const { region, publishAt } = nextPublishSlot(await resolvedUploadHour(nicheRow?.editing_style_preset?.uploadHourUtc ?? null, niche));
+  // Default to immediate public publish (config.publishImmediately). The old
+  // behavior staged every upload as private with a publishAt slot 1-24h out —
+  // combined with AUTOPILOT=false that meant the channel never published a
+  // single public video. Scheduling remains available via PUBLISH_IMMEDIATELY=false.
+  const publishImmediately = config.publishImmediately !== false;
+  const slot = nextPublishSlot(await resolvedUploadHour(nicheRow?.editing_style_preset?.uploadHourUtc ?? null, niche));
+  const region = publishImmediately ? "Immediate" : slot.region;
+  const publishAt = publishImmediately ? new Date() : slot.publishAt;
   const channelKey = targetChannel || "primary";
   
   // Add affiliate links if tracking ID is set
@@ -181,6 +211,20 @@ export async function uploadScheduled({ videoUrl, title, description, tags, comm
       if (!videoRes.ok) throw new Error(`Could not fetch render: HTTP ${videoRes.status}`);
 
       const yt = await youtubeClient(channelKey);
+      // Defensive tag sanitizer: YouTube rejects uploads when the keyword
+      // list serializes past its length/charset rules ("invalid video
+      // keywords"). Curated agent-2 tags go first; cap at 450 chars.
+      const rawTags = [...(tags || []), ...(publishPackage?.platform_variants?.youtube?.tags || [])];
+      const seenTags = new Set();
+      const safeYtTags = [];
+      let tagChars = 0;
+      for (const raw of rawTags) {
+        const t = String(raw || "").replace(/[<>"]/g, "").trim();
+        const k = t.toLowerCase();
+        if (t.length < 2 || t.length > 50 || seenTags.has(k)) continue;
+        if (tagChars + t.length + 3 > 450 || safeYtTags.length >= 50) continue;
+        seenTags.add(k); safeYtTags.push(t); tagChars += t.length + 3;
+      }
       // Niche hashtags ARE the viral lever on Shorts (only the first 3 are
       // indexed in the strip). These flow from buildPublishPackage — without
       // them the upload would ship with a bare "#Shorts". Guarded so a niche
@@ -194,13 +238,13 @@ export async function uploadScheduled({ videoUrl, title, description, tags, comm
           requestBody: {
             snippet: {
               title: title.slice(0, 100),
-              description: `${finalDescription}${alreadyHasHashtags ? "" : nicheHashtagBlock}\n#Shorts\n\nTushant Sharma`.trim(),
-              tags: (publishPackage?.platform_variants?.youtube?.tags || tags || []).slice(0, 60),
-              categoryId: "24",
+              description: `${finalDescription}${alreadyHasHashtags ? "" : nicheHashtagBlock}\n\n#Shorts`.trim(),
+              tags: safeYtTags,
+              categoryId: youtubeCategoryId(niche, publishPackage),
             },
             status: {
-              privacyStatus: "private",
-              publishAt: publishAt.toISOString(),
+              privacyStatus: publishImmediately ? "public" : "private",
+              ...(publishImmediately ? {} : { publishAt: publishAt.toISOString() }),
               selfDeclaredMadeForKids: false,
               containsSyntheticMedia: true,
             },
@@ -276,7 +320,9 @@ export async function uploadScheduled({ videoUrl, title, description, tags, comm
         pipeline_log_id: jobId,
         platform: "youtube",
         mode: "direct",
-        status: "scheduled",
+        status: publishImmediately ? "published" : "scheduled",
+        external_url: publishImmediately ? `https://youtube.com/shorts/${data.id}` : null,
+        published_at: publishImmediately ? new Date().toISOString() : null,
         package: {
           ...(publishPackage ? {
             video: publishPackage.video,
@@ -291,7 +337,9 @@ export async function uploadScheduled({ videoUrl, title, description, tags, comm
         scheduled_at: keptScheduledAt,
       }, { onConflict: "pipeline_log_id,platform" });
       uploadSuccess = true;
-      await logEvent("Agent 5", `✓ YouTube scheduled: ${data.id} → ${region}`, { jobId });
+      await logEvent("Agent 5", publishImmediately
+        ? `✓ YouTube published PUBLIC: https://youtube.com/shorts/${data.id}`
+        : `✓ YouTube scheduled: ${data.id} → ${region}`, { jobId });
     }
   } catch (err) {
     await logEvent("Agent 5", `YouTube upload failed: ${err.message}`, { jobId, level: "error" });
@@ -381,7 +429,7 @@ export async function uploadScheduled({ videoUrl, title, description, tags, comm
   }
 
   // Update job - status reflects REAL uploads only
-  const status = uploadSuccess ? "Scheduled" : "Rendered";
+  const status = uploadSuccess ? (publishImmediately ? "Published" : "Scheduled") : "Rendered";
 
   await supabase
     .from('pipeline_logs')
@@ -395,8 +443,8 @@ export async function uploadScheduled({ videoUrl, title, description, tags, comm
     })
     .eq('id', jobId);
 
-  await logEvent("Agent 5", `✓ YouTube ${uploadSuccess ? 'scheduled' : 'upload failed'}`, { jobId });
-  return { region, publishAt, publishedTo, videoId, success: uploadSuccess };
+  await logEvent("Agent 5", `✓ YouTube ${uploadSuccess ? (publishImmediately ? 'published' : 'scheduled') : 'upload failed'}`, { jobId });
+  return { region, publishAt, publishedTo, videoId, success: uploadSuccess, published: uploadSuccess && publishImmediately };
 }
 
 /**

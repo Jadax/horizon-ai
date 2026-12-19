@@ -28,8 +28,9 @@ async function fetchSuggestions(seed) {
 export async function fetchYouTubeSuggest(seeds, perSeed = 5) {
   const results = [];
   for (const raw of seeds.slice(0, 4)) {
-    // 10s pacing between requests — same discipline as the Reddit .rss source
-    const wait = lastRequestAt + 10000 - Date.now();
+    // 3s pacing between requests — polite enough for the public suggest
+    // endpoint without adding 30s of dead time to every daily harvest.
+    const wait = lastRequestAt + 3000 - Date.now();
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     lastRequestAt = Date.now();
     try {

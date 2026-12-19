@@ -17,7 +17,12 @@ const oauth2 = new google.auth.OAuth2(
 const url = oauth2.generateAuthUrl({
   access_type: "offline",
   prompt: "consent",
-  scope: ["https://www.googleapis.com/auth/youtube.upload"],
+  // force-ssl covers upload, read (stats/analytics), comments read+reply
+  // (Agent 7) and thumbnails in one scope.
+  scope: [
+    "https://www.googleapis.com/auth/youtube.force-ssl",
+    "https://www.googleapis.com/auth/yt-analytics.readonly",
+  ],
 });
 
 console.log("\n1. Open this URL in your browser and approve access:\n");

@@ -12,7 +12,13 @@
  */
 import { config } from "../config.js";
 
-const GEMINI_MODELS = { smart: "gemini-flash-latest", fast: "gemini-flash-lite-latest" };
+// gemini-flash-latest is consistently overloaded/504 on this project's free
+// key; Gemini 3.5 Flash Lite is the current fast, reliable text model and is
+// meaningfully stronger than the old lite for creative writing. Critic /
+// classification calls keep the calibrated gemini-flash-lite-latest, with
+// gemini-3.1-flash-lite as an extra fallback.
+const GEMINI_MODELS = { smart: "gemini-3.5-flash-lite", fast: "gemini-flash-lite-latest" };
+const GEMINI_FALLBACKS = ["gemini-3.1-flash-lite"];
 
 function apiKeys() {
   return [config.geminiKey, config.geminiKey2, config.geminiKey3].filter(Boolean);
@@ -57,7 +63,7 @@ export async function llmJson({ messages, temperature = 0.7, tier = "smart", lab
   // Dedupe: for tier "fast" both entries are gemini-flash-lite-latest, and
   // the old list retried the SAME throttled model on every key before giving
   // up — doubling latency on the most-used path (every classify/scoring call).
-  const models = [...new Set([GEMINI_MODELS[tier], GEMINI_MODELS.fast])];
+  const models = [...new Set([GEMINI_MODELS[tier], GEMINI_MODELS.fast, ...GEMINI_FALLBACKS])];
   for (const model of models) {
     for (let i = 0; i < keys.length; i++) {
       try {

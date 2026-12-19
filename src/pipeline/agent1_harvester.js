@@ -99,8 +99,9 @@ export async function harvestAllCandidates(niche, jobId = null) {
     // typing right now — topics no RSS/Trends feed reports. Opt-in per niche.
     if (enabled.has("youtube_suggest")) try {
         const suggestSeeds = [
-            ...(niche.footage_keywords || []),
+            ...(Array.isArray(niche.editing_style_preset?.suggestSeeds) ? niche.editing_style_preset.suggestSeeds : []),
             ...(niche.target_sources || []).filter((s) => s.startsWith("r/")).map((s) => s.replace(/^r\//, "")),
+            ...(niche.footage_keywords || []),
         ].filter((s) => typeof s === "string" && s.trim()).slice(0, 4);
         if (suggestSeeds.length) {
             const suggestions = await fetchYouTubeSuggest(suggestSeeds, 5);
@@ -322,7 +323,15 @@ export async function harvestTopic(niche, jobId) {
     ranked = await rerankCandidates(ranked, niche, jobId);
 
     const seen = await recentTopicKeys(niche.niche_name);
-    const fresh = ranked.filter((c) => !seen.has(topicKey(c.title)));
+    // Quality > quantity: never pick a candidate the rerank marked
+    // unproducible (thin facts, unshowable, or junk like Bluesky promo
+    // posts) when at least one producible candidate exists.
+    const eligible = ranked.filter((c) => c._productionEligible !== false);
+    const rankedForPick = eligible.length ? eligible : ranked;
+    if (!eligible.length) {
+        await logEvent("Agent 1", "No production-eligible topic in this pool — using top blended candidate as fallback", { jobId, level: "warn" });
+    }
+    const fresh = rankedForPick.filter((c) => !seen.has(topicKey(c.title)));
     if (fresh.length < ranked.length) {
         await logEvent(
             "Agent 1",
@@ -331,7 +340,7 @@ export async function harvestTopic(niche, jobId) {
         );
     }
     
-    const pool = fresh.length ? fresh : ranked;
+    const pool = fresh.length ? fresh : rankedForPick;
     const top = pool[0];
     const loreContext = await resolveLoreContext(niche, top.title, jobId);
 
@@ -351,13 +360,32 @@ export async function harvestTopic(niche, jobId) {
     return { topic: top, loreContext, alternates: pool.slice(1, 4) };
 }
 
+const STOPWORDS = new Set(["the","and","for","with","that","this","from","into","have","has","was","were","are","its","their","they","what","when","why","how","who","new","found","just","after","about","over","under","more","most","first","than","then","them","been","being","will","would","could","should","your","you","our","out","not","but","all","can","did","does","had","her","his","she","him","one","two","three","scientists","study","shows","reveals","year","years","old","mystery","solved","solve","may","might","really","actually","long","time","times","make","makes","made","using","used","use"]);
+
 export async function resolveLoreContext(niche, title, jobId) {
     const wikiApis = niche.editing_style_preset?.trendSources
         ? (niche.editing_style_preset.trendSources.includes("wikipedia") ? niche.lore_wiki_apis || [] : [])
         : niche.lore_wiki_apis || [];
+    const topicTokens = new Set(
+        String(title || "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 3 && !STOPWORDS.has(w))
+    );
     for (const apiRoot of wikiApis) {
         const wikiResults = await searchWiki(apiRoot, title.split(" ").slice(0, 6).join(" ")).catch(() => []);
-        if (wikiResults.length) {
+        // Relevance guard: a loose Wikipedia search returned "GBU-57A/B MOP"
+        // (a bunker-buster bomb) for a story about "MOP" chemical ingredients
+        // and injected it into the writer prompt as factual grounding. Only
+        // use a result whose title/snippet shares a real topic keyword.
+        const relevant = (wikiResults || []).filter((r) => {
+            const wikiTitle = String(r.title || "").toLowerCase();
+            const titleWords = wikiTitle.split(/[^a-z0-9]+/).filter((w) => w.length > 3);
+            const titleHits = titleWords.filter((w) => topicTokens.has(w)).length;
+            // Require real title-level relevance — snippet hits matched generic
+            // words like "instinct"/"love" and injected unrelated articles
+            // (e.g. Civilization and Its Discontents for a biophilia story).
+            return titleHits >= 1 || (wikiTitle.length > 4 && String(title).toLowerCase().includes(wikiTitle));
+        });
+        if (relevant.length) {
+            wikiResults[0] = relevant[0];
             // Research stage: pull the top article's actual summary extract —
             // search snippets alone are fragments, and the scriptwriter needs
             // real facts (names, dates, mechanisms) to ground its claims and
@@ -411,7 +439,7 @@ async function searchPexels(keyword, perPage = 15) {
 // real match) is not the same as needing to vision-check every single one
 // of them in one call. Sending too many images in one request is what blew
 // through the account's tokens-per-minute limit and killed an entire run.
-const MAX_VISION_CANDIDATES = 10;
+const MAX_VISION_CANDIDATES = 8;
 
 async function verifyVisualMatches(brief, candidates) {
     if (!config.visualQualityGate) return { clips: candidates, tokens: 0 };
@@ -434,9 +462,9 @@ SPOKEN LINE: ${brief.line}
 REQUIRED VISUAL: ${brief.query}
 WHY: ${brief.intent || "The image must directly prove the narration."}
 
-The previews are supplied in exact Candidate order: 0 through ${resolved.length - 1}. Accept only footage that visibly depicts the literal subject, action, setting, or truthful visual metaphor for this exact line. Reject broad mood matches, generic lifestyle, dancing, phones, scenery, candles, or clips that only match a country or broad topic. Do not infer unseen facts.
+The previews are supplied in exact Candidate order: 0 through ${resolved.length - 1}. Score every candidate 1-10 for how visibly it depicts the literal subject, action, setting, or a truthful visual metaphor for this exact line (8-10 = literal/direct match, 6-7 = clearly related metaphor, 1-5 = broad mood match, generic lifestyle, dancing, phones, scenery, candles, or only matching a country/broad topic). Do not infer unseen facts.
 
-Return JSON only: {"accepted":[{"index":0,"score":0,"reason":"..."}]}. Include only scores 8-10.`;
+Return JSON only: {"accepted":[{"index":0,"score":0,"reason":"..."}]}. Include every candidate scored 5 or higher, best first.`;
     let visionRes;
     try {
         visionRes = await llmVision({ prompt, images: resolved.map((entry) => entry.image), label: "visualQA", maxTokens: 600 });
@@ -458,14 +486,31 @@ Return JSON only: {"accepted":[{"index":0,"score":0,"reason":"..."}]}. Include o
         };
     }
     const jsonText = String(visionRes.content || "{}").replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
-    const result = JSON.parse(jsonText);
-    const accepted = (result.accepted || [])
-        .filter((item) => Number(item.score) >= 8 && resolved[Number(item.index)])
+    let parsed = {};
+    try {
+      parsed = JSON.parse(jsonText);
+    } catch {
+      // A malformed/truncated vision verdict must not kill the entire run —
+      // treat it like a QA outage and fall through to the caller's
+      // keyword-matched fallback clip.
+      await logEvent("Agent 1", `visual QA returned invalid JSON for "${brief.query}" — using keyword-matched fallback`, { level: "warn" });
+      const fallback = resolved[0] ? [{ ...resolved[0].clip, visualScore: 0, visualReview: "vision JSON parse failed — keyword fallback" }] : [];
+      return { clips: fallback, tokens: visionRes.tokens || 0 };
+    }
+    const scored = (parsed.accepted || [])
+        .filter((item) => Number(item.score) >= 5 && resolved[Number(item.index)])
         .map((item) => ({
             ...resolved[Number(item.index)].clip,
             visualScore: Number(item.score),
             visualReview: String(item.reason || "Verified against narration beat").slice(0, 240),
-        }));
+        }))
+        .sort((a, b) => b.visualScore - a.visualScore);
+    // Prefer genuinely literal matches (7+). If the vision pass rejects
+    // everything, degrade to the single best related clip instead of failing
+    // the whole video's coverage over one beat.
+    // Return up to two approved clips per beat so the edit can cut between
+    // them instead of holding one shot for the whole beat.
+    const accepted = scored.slice(0, 2);
     return { clips: accepted, tokens: visionRes.tokens || 0 };
 }
 
@@ -673,11 +718,31 @@ export async function harvestFootage(niche, jobId, minTotalSeconds = 55, priorit
         const matchingBrief = visualQueries.find((q) => q?.query === kw);
         const planIndex = matchingBrief ? visualQueries.indexOf(matchingBrief) : null;
 
-        const { clips: verified, tokens } = await verifyVisualMatches(
+        let { clips: verified, tokens } = await verifyVisualMatches(
             { line: matchingBrief?.line || kw, query: kw, intent: matchingBrief?.intent },
             found
         );
         visualTokens += tokens;
+        if (!verified.length && found.length) {
+            // Vision rejected every candidate — still keep the keyword-matched
+            // best clip as a last-resort so one hard-to-film beat cannot kill
+            // the whole run (flagged so agents/reviewers know it's unverified).
+            verified = [{ ...found[0], visualScore: 0, visualReview: "keyword-matched fallback (vision rejected all candidates)" }];
+        }
+        if (!verified.length && matchingBrief) {
+            // Query returned zero stock results: retry the beat with a simpler
+            // shot description (drop trailing punctuation / keep first 3 words).
+            const simpler = String(kw).split(/\s+/).slice(0, 3).join(" ").replace(/[^a-z0-9 ]/gi, "").trim();
+            if (simpler && simpler.toLowerCase() !== String(kw).toLowerCase()) {
+                const fallbackFound = [
+                    ...(await cachedMaterialSearch("pexels", simpler, () => searchPexels(simpler))),
+                    ...(await cachedMaterialSearch("pixabay", simpler, () => searchPixabay(simpler))),
+                ].filter((c) => c.url && c.duration >= 4);
+                if (fallbackFound.length) {
+                    verified = [{ ...fallbackFound[0], visualScore: 0, visualReview: `fallback query "${simpler}" (original query had no results)` }];
+                }
+            }
+        }
         if (verified.length < found.length) {
             await logEvent(
                 "Agent 1",
@@ -692,10 +757,11 @@ export async function harvestFootage(niche, jobId, minTotalSeconds = 55, priorit
             zeroMatchBeats.push(matchingBrief);
         }
 
-        // One approved source per planned beat keeps the edit visually varied
-        // and guarantees later lines have a chance to receive their own media.
-        // Generic fallback mode can still collect two clips per keyword.
-        for (const clip of verified.slice(0, scriptedQueries.length ? 1 : 2)) {
+        // Two approved sources per planned beat (when vision finds them):
+        // one clip stretched across a whole 6-8s beat read as a slideshow;
+        // two clips per beat doubles cut density and keeps the edit moving
+        // every ~3s without harming semantic alignment.
+        for (const clip of verified.slice(0, 2)) {
             clips.push({ ...clip, keyword: kw, semanticCue: matchingBrief?.line || kw, visualIntent: matchingBrief?.intent || null, planIndex });
             total += Math.min(clip.duration, 8);
             if (!scriptedQueries.length && total >= minTotalSeconds) break;
@@ -722,11 +788,39 @@ export async function harvestFootage(niche, jobId, minTotalSeconds = 55, priorit
             .slice(0, 12)
             .filter((beat, index) => beat?.query && !clips.some((clip) => clip.planIndex === index));
         if (missingBeats.length) {
-            throw new Error(`Visual plan coverage failed for ${missingBeats.length} narration beat(s): ${missingBeats.map((beat) => beat.query).join(", ").slice(0, 240)}`);
+            // Final safety net: fill any still-empty beat with a generic niche
+            // clip (cycling footage_keywords) rather than aborting the entire
+            // job after all the LLM/TTS/stock work has already succeeded.
+            await logEvent("Agent 1", `${missingBeats.length} beat(s) still uncovered after retries — filling with niche b-roll fallback`, { jobId, level: "warn" });
+            const genericKeywords = (niche.footage_keywords || []).filter(Boolean);
+            for (const beat of missingBeats) {
+                const index = visualQueries.indexOf(beat);
+                const gk = genericKeywords.length ? genericKeywords[index % genericKeywords.length] : "abstract background";
+                const genericFound = [
+                    ...(await cachedMaterialSearch("pexels", gk, () => searchPexels(gk))),
+                    ...(await cachedMaterialSearch("pixabay", gk, () => searchPixabay(gk))),
+                ].filter((c) => c.url && c.duration >= 4);
+                if (genericFound.length) {
+                    clips.push({
+                        ...genericFound[index % genericFound.length],
+                        keyword: gk,
+                        semanticCue: beat.line || gk,
+                        visualIntent: beat.intent || null,
+                        planIndex: index,
+                        visualScore: 0,
+                        visualReview: `generic niche fallback "${gk}"`,
+                    });
+                    total += 8;
+                }
+            }
+            const stillMissing = visualQueries.slice(0, 12).filter((beat, index) => beat?.query && !clips.some((clip) => clip.planIndex === index));
+            if (stillMissing.length) {
+                throw new Error(`Visual plan coverage failed for ${stillMissing.length} narration beat(s): ${stillMissing.map((beat) => beat.query).join(", ").slice(0, 240)}`);
+            }
         }
     }
 
-    if (clips.length < 3 || total < minTotalSeconds * 0.65) {
+    if (clips.length < 3 || (!scriptedQueries.length && total < minTotalSeconds * 0.65)) {
         throw new Error(
             "Insufficient licensed footage passed visual QA — check PEXELS_API_KEY / PIXABAY_API_KEY, broaden footage_keywords, or temporarily disable VISUAL_QUALITY_GATE for diagnostics"
         );

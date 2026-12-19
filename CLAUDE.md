@@ -61,11 +61,16 @@ Dashboard: run buttons per niche (DB-driven bar), trending explorer, SSE stream,
 - `.env` local, gitignored (dotenv: LAST duplicate wins). Deploy env overrides code defaults — stale deploy vars can shadow new code defaults.
 - Deploy: Google Cloud Run only (Railway service deleted). `gcloud run deploy horizon-ai --source . --region us-central1 --project horizon-ai-502610`. Scheduler should call `/api/run/scheduled` (awaits full run so CPU stays allocated). In-process node-cron fires only while warm.
 - Reddit unauthenticated: .rss only (.json 403s), ~10 req/min budget — cache+pacing in sources/reddit.js.
-- Gemini free models for THIS key: gemini-flash-latest (throttles), gemini-flash-lite-latest (reliable), gemini-2.5-flash-preview-tts. No OpenAI.
+- Gemini free models for THIS key: gemini-flash-latest/gemini-3.5-flash time out or 503 (do not use); gemini-3.5-flash-lite (smart tier), gemini-flash-lite-latest / gemini-3.1-flash-lite (fast/reliable), gemini-2.5-flash-preview-tts. No OpenAI.
+- Supabase project slbbcuhyiqlbgoacsxhw auto-paused after ~2 months idle (DNS NXDOMAIN/521, restored via dashboard Resume). If pipeline can't reach Supabase, check for a paused free-tier project first.
+- YouTube OAuth app is now "In production" (was Testing → refresh tokens expired after 7 days → invalid_grant). Scope = youtube.force-ssl + yt-analytics.readonly. Primary channel = MythosVibe (brand account under sharma.tushant@gmail.com). Local .env token is current; Cloud Run env token is stale until redeploy.
+- Cloud Run project horizon-ai-502610 has billingEnabled:false (free trial ended) — `gcloud run deploy`/Scheduler API blocked; existing service returns 500. Daily automation runs locally via Windows Task Scheduler → `npm run daily` (scripts/daily-run.mjs, once per UTC day, max 3 attempts).
 
 <!-- ── VOLATILE OPS STATUS: edit freely below this line; everything above is stable and cache-friendly ── -->
 
 ## Open blockers / operator TODOs (update as things change)
-- YouTube refresh token expired (`invalid_grant`) — blocks Trending + uploads until interactive `npm run auth:youtube`.
-- Instagram Reels needs INSTAGRAM_ACCESS_TOKEN + BUSINESS_ID; TikTok posting blocked on app approval (client ready); Jamendo sync untested (free JAMENDO_CLIENT_ID); Telegram untested (needs bot token).
-- AUTOPILOT=false + AUTO_ENGAGE=false are the deliberate safe states; flip live via dashboard toggles (no redeploy).
+- Resolved 2026-12-19: Supabase project resumed; YouTube token re-issued under production OAuth app (MythosVibe channel); AUTOPILOT=true + PUBLISH_IMMEDIATELY=true (uploads PUBLIC now); AUTO_ENGAGE=true.
+- Flagship focus: only niche `Explained` is active (stock b-roll + Gemini TTS Charon + Poppins ExtraBold captions / Anton hook font in assets/fonts). Other 12 niches inactive. 74 pre-revamp broken-overlay renders archived + storage cleaned.
+- Fixed in 3.19.0: formatDecision undefined FORMAT_SYSTEM fallback; TTS word-count rate calibrated (2.4 wps) + per-chunk exact word timing (fixes gTTS fallback/proportional drift); narration-anchored cut timing + ≤4.5s shot splitting; ASS overlay override braces bug; per-chunk TTS no mixed fallback; music license safety (NCS/Scott Buckley in mood_tags/license_note); creativeFeedback (winning hooks + viewer comments) into writer; YouTube Analytics retention/CTR fetch + daily Bayesian learner; strict Wikipedia lore relevance guard; deterministic critic false-zero fixes.
+- Cloud Run is dead until billing is re-enabled on horizon-ai-502610; local Windows Task Scheduler task "HorizonAI Daily" (every 4h, wrapper checks once/day) is the live scheduler. Local dev box must stay on.
+- Instagram/TikTok/Jamendo/Telegram still unconfigured (out of scope of single-channel YouTube push).

@@ -1,9 +1,18 @@
 import { readFile, writeFile, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import ffmpeg from 'ffmpeg-static';
 import { execFileAsync, buildSrt, uploadRenderArtifact } from './utils.js';
+
+// Bundled open-licensed display fonts (OFL) resolved via the ass= filter's
+// fontsdir option — Arial was the only safe face before, which made every
+// channel look like a default template. Works on Linux containers too because
+// libass reads the TTF files directly from this directory.
+const FONT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../assets/fonts");
+const CAPTION_FONT = "Poppins ExtraBold";
+const HOOK_FONT = "Anton";
 
 function toAssTimestamp(seconds) {
   const s = Math.max(0, seconds);
@@ -142,9 +151,9 @@ function buildAssSubtitles(captions, overlays = [], style = {}) {
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, MarginV, Spacing',
-    `Style: Default,Arial,${fontsize},${primary},&H00000000,${backColour},${bold},${borderStyle},${outline},${shadow},2,500,${spacing}`,
+    `Style: Default,${CAPTION_FONT},${fontsize},${primary},&H00000000,${backColour},${bold},${borderStyle},${outline},${shadow},2,500,${spacing}`,
     // Hook: bold, big, warm golden, center-top, thick outline — scroll-stopping
-    'Style: Hook,Arial,116,&H0000CCFF,&H00000000,&H80000000,1,1,7,3,8,300,2',
+    `Style: Hook,${HOOK_FONT},124,&H0000CCFF,&H00000000,&H80000000,0,1,6,4,8,280,2`,
     // SFX pop-in styles — bright colorful cat sounds
     'Style: SFX_pink,Arial,72,&H00FF69B4,&H00000000,&H80000000,1,1,4,2,5,200,1',
     'Style: SFX_cyan,Arial,72,&H00FFFF00,&H00000000,&H80000000,1,1,4,2,5,200,1',
@@ -255,21 +264,24 @@ function buildAssSubtitles(captions, overlays = [], style = {}) {
     ...overlays.map((o) => {
       const s = o.style || defaultOverlayStyle;
       // Niche-specific animations
+      // ASS override tags MUST live inside {curly braces}; without them libass
+      // renders the literal string "\fad(300,200)" over the artwork (the
+      // "fad(300,200)TOWER ABOUT TO SNAP" bug in every old cover frame).
       let fade = '';
-      if (s.startsWith('SFX_')) fade = '\\fad(150,200)\\fscx120\\fscy120';
-      else if (s === 'EmojiPop') fade = '\\fad(100,150)\\fscx150\\fscy150';
-      else if (s === 'Hook') fade = '\\fad(300,200)';
+      if (s.startsWith('SFX_')) fade = '{\\fad(150,200)\\fscx120\\fscy120}';
+      else if (s === 'EmojiPop') fade = '{\\fad(100,150)\\fscx150\\fscy150}';
+      else if (s === 'Hook') fade = '{\\fad(180,160)\\fscx106\\fscy106}';
       // Tech: code typing effect
-      else if (s === 'Tech_Code' || s === 'Tech_Highlight') fade = '\\fad(200,150)';
+      else if (s === 'Tech_Code' || s === 'Tech_Highlight') fade = '{\\fad(200,150)}';
       // Travel: destination card slide-in
-      else if (s === 'Travel_Dest' || s === 'Travel_Price') fade = '\\fad(250,200)\\frz3';
+      else if (s === 'Travel_Dest' || s === 'Travel_Price') fade = '{\\fad(250,200)\\frz3}';
       // Entertainment: kinetic bounce
-      else if (s === 'Kinetic' || s === 'Kinetic_Red') fade = '\\fad(150,200)\\fscx110\\fscy110';
+      else if (s === 'Kinetic' || s === 'Kinetic_Red') fade = '{\\fad(150,200)\\fscx110\\fscy110}';
       // Gaming: lore reveal glow
-      else if (s === 'Lore_Drop' || s === 'Lore_Reveal') fade = '\\fad(300,250)\\blur2';
+      else if (s === 'Lore_Drop' || s === 'Lore_Reveal') fade = '{\\fad(300,250)\\blur2}';
       // Pet: playful pop
-      else if (s === 'Pet_Reaction' || s === 'Pet_Cute') fade = '\\fad(180,200)\\fscx115\\fscy115';
-      else fade = '\\fad(200,200)';
+      else if (s === 'Pet_Reaction' || s === 'Pet_Cute') fade = '{\\fad(180,200)\\fscx115\\fscy115}';
+      else fade = '{\\fad(200,200)}';
       return `Dialogue: 1,${toAssTimestamp(o.start)},${toAssTimestamp(o.end)},${s},${fade}${clean(o.text)}`;
     }),
   ];
@@ -475,13 +487,14 @@ async function renderWithFFmpeg(payload, jobId) {
       const styleWithPreset = { ...payload.captionStyle, color_preset: payload.color_preset };
       await writeFile(assFile, buildAssSubtitles(payload.captions || [], payload.overlays || [], styleWithPreset));
       const assPath = assFile.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, '\u2019');
+      const fontsPath = FONT_DIR.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, '\u2019');
       // Warm color grading (payload.colorFilter) is applied before subtitles
       // so the grade affects the video but not the text rendering.
       const gradeLabel = payload.colorFilter ? 'vgraded' : 'vcat';
       if (payload.colorFilter) {
         filterComplex += `;[vcat]${payload.colorFilter}[vgraded]`;
       }
-      filterComplex += `;[${gradeLabel}]ass='${assPath}'[vout]`;
+      filterComplex += `;[${gradeLabel}]ass='${assPath}':fontsdir='${fontsPath}'[vout]`;
     } else {
       if (payload.colorFilter) {
         filterComplex += `;[vcat]${payload.colorFilter}[vout]`;

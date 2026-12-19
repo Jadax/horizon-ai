@@ -116,8 +116,11 @@ cron.schedule("0 */6 * * *", async () => {
   );
 });
 
-cron.schedule("0 4 * * 1", () => {
-  runWeeklyLearning().catch((e) => logEvent("Scheduler", `Weekly learning failed: ${e.message}`, { level: "error" }));
+// Daily Bayesian learning pass (was Mondays-only): processes every
+// newly-matured outcome since the last pass and refreshes posteriors +
+// title-pattern feedback as soon as data exists.
+cron.schedule("30 4 * * *", () => {
+  runWeeklyLearning().catch((e) => logEvent("Scheduler", `Daily learning failed: ${e.message}`, { level: "error" }));
 }, { timezone: "UTC" });
 
 // Agent 7 — engagement passes twice daily so fresh comments get answered

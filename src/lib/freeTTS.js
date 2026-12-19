@@ -55,6 +55,7 @@ export async function synthesizeSpeech(text, voiceId = null, options = {}) {
     }
   } catch (error) {
     console.error(`[TTS] Engine (${engine}) failed:`, error.message);
+    if (options.noFallback) throw error;
     console.log('[TTS] Falling back to gTTS (free, no GPU)');
     return await synthesizeGTTS(text, options);
   }
@@ -67,32 +68,69 @@ export async function synthesizeSpeech(text, voiceId = null, options = {}) {
  * sees the same format as the other engines.
  */
 const GEMINI_VOICES = new Set(['Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir', 'Leda', 'Orus', 'Aoede', 'Callirhoe', 'Autonoe', 'Enceladus', 'Iapetus']);
+// gemini-2.5-flash-preview-tts on this key hit its free-tier 429 quota after
+// heavy runs; Gemini 3.8 Flash TTS is available with a separate quota and
+// returns audio/wav. Try the preferred model first, then fall back.
+const GEMINI_TTS_MODELS = [...new Set([
+  process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts',
+  'gemini-3.8-flash-lite-tts',
+  'gemini-2.5-flash-preview-tts',
+])];
+
 async function synthesizeGeminiTTS(text, voiceId, options) {
-  if (!config.geminiKey) throw new Error('GEMINI_API_KEY is not set');
+  const keys = [config.geminiKey, config.geminiKey2, config.geminiKey3].filter(Boolean);
+  if (!keys.length) throw new Error('GEMINI_API_KEY is not set');
   const voice = GEMINI_VOICES.has(String(voiceId)) ? String(voiceId) : 'Iapetus';
-  const res = await axios.post(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${config.geminiKey}`,
-    {
-      contents: [{ parts: [{ text }] }],
-      generationConfig: {
-        responseModalities: ['AUDIO'],
-        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
-      },
-    },
-    { timeout: 90000 }
-  );
+  let res = null, lastErr = null;
+  // Rotate configured Gemini keys (same policy as lib/llm.js) so one key's
+  // TTS quota exhaustion doesn't drop the whole voiceover to robotic gTTS.
+  outer: for (const model of GEMINI_TTS_MODELS) {
+    for (let i = 0; i < keys.length; i++) {
+      try {
+        res = await axios.post(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${keys[i]}`,
+          {
+            contents: [{ parts: [{ text }] }],
+            generationConfig: {
+              responseModalities: ['AUDIO'],
+              speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
+            },
+          },
+          { timeout: 90000 }
+        );
+        if (res.data?.error) throw new Error(res.data.error.message || 'Gemini TTS error');
+        break outer;
+      } catch (err) {
+        lastErr = err;
+        res = null;
+        const status = err?.response?.status;
+        // 429 on one TTS model is often a per-minute quota bucket; brief
+        // backoff before rotating to the next key/model avoids burning
+        // straight through every fallback into robotic gTTS.
+        if (status === 429) await new Promise((r) => setTimeout(r, 6000));
+        else if (i < keys.length - 1) await new Promise((r) => setTimeout(r, 1200));
+      }
+    }
+  }
+  if (!res) throw lastErr || new Error('Gemini TTS all keys/models failed');
   const inline = res.data?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
   if (!inline?.data) throw new Error('Gemini TTS returned no audio');
-  const pcm = Buffer.from(inline.data, 'base64');
-  const rate = /rate=(\d+)/.exec(inline.mimeType || '')?.[1] || '24000';
-  const tmpPcm = path.join(tmpdir(), `horizon-gtts-${randomUUID()}.pcm`);
-  const tmpMp3 = path.join(tmpdir(), `horizon-gtts-${randomUUID()}.mp3`);
+  const audio = Buffer.from(inline.data, 'base64');
+  const mime = String(inline.mimeType || '');
+  const isWav = /wav|wave/i.test(mime) || (audio[0] === 0x52 && audio[1] === 0x49 && audio[2] === 0x46 && audio[3] === 0x46);
+  const isMp3 = /mpeg|mp3/i.test(mime) || (audio[0] === 0x49 && audio[1] === 0x44 && audio[2] === 0x33);
+  if (isMp3) return audio;
+  const tmpIn = path.join(tmpdir(), `horizon-tts-${randomUUID()}.${isWav ? 'wav' : 'pcm'}`);
+  const tmpMp3 = path.join(tmpdir(), `horizon-tts-${randomUUID()}.mp3`);
   try {
-    await writeFile(tmpPcm, pcm);
-    await execFileAsync(ffmpeg, ['-y', '-f', 's16le', '-ar', rate, '-ac', '1', '-i', tmpPcm, '-c:a', 'libmp3lame', '-q:a', '3', tmpMp3], { timeout: 60000 });
+    await writeFile(tmpIn, audio);
+    const inputArgs = isWav
+      ? ['-i', tmpIn]
+      : ['-f', 's16le', '-ar', /rate=(\d+)/.exec(mime)?.[1] || '24000', '-ac', '1', '-i', tmpIn];
+    await execFileAsync(ffmpeg, ['-y', ...inputArgs, '-c:a', 'libmp3lame', '-q:a', '3', tmpMp3], { timeout: 60000 });
     return await readFile(tmpMp3);
   } finally {
-    await unlink(tmpPcm).catch(() => {});
+    await unlink(tmpIn).catch(() => {});
     await unlink(tmpMp3).catch(() => {});
   }
 }

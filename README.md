@@ -99,6 +99,22 @@ management, and manual run/clip triggers.
 
 The pipeline itself runs on `PIPELINE_CRON` (default `0 3 * * *`, UTC) when
 `AUTOPILOT=true`. `VIDEOS_PER_RUN` controls how many videos it attempts per run.
+By default (`PUBLISH_IMMEDIATELY=true`) YouTube uploads go live publicly the
+moment they pass the quality gate; set it to `false` to stage them as private
+with a scheduled `publishAt` slot instead. On hosts without a working cron,
+`npm run daily` is an idempotent once-per-UTC-day wrapper (used by the local
+Windows Task Scheduler task `HorizonAI Daily`).
+
+### 3.19 quality/look notes
+- Captions use bundled Poppins ExtraBold; the first-frame hook uses Anton
+  (`assets/fonts/`, loaded via libass `fontsdir`).
+- Stock b-roll is narration-anchored: each script beat is pinned to its
+  aligned word timestamps, ≥2 approved clips per beat where available, and no
+  shot runs longer than ~4.5s.
+- Voiceovers use Gemini 3.8 Flash TTS by default (`GEMINI_TTS_MODEL`), with
+  per-chunk exact duration timing so captions stay locked to the audio.
+- The active flagship niche is `Explained` (MythosVibe YouTube channel);
+  other niches are inactive unless re-enabled in the dashboard/DB.
 
 ## Deploying (Google Cloud Run — free)
 

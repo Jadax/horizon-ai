@@ -200,13 +200,15 @@ export async function searchMusic({ energy, moods = [], genres = [], bpmRange = 
 export function verifyContentIdSafety(track) {
   if (!track) return { safe: false, reason: "No track provided", attribution: null };
 
-  const license = String(track.license || "").toLowerCase();
+  const rawLicense = String(track.license || "");
+  const license = rawLicense.toLowerCase();
   const hasAttribution = license.includes("attribution:");
   const isContentIdSafe = license.includes("content_id_safe: true");
 
-  // Known safe from stored data
+  // Known safe from stored data — extract the credit from the ORIGINAL string
+  // (lowercasing the license before matching turned artist names lowercase).
   if (isContentIdSafe) {
-    const attrMatch = license.match(/attribution:\s*([^|]+)/);
+    const attrMatch = rawLicense.match(/attribution:\s*([^|]+)/i);
     return { safe: true, reason: "Verified copyright-free (Content-ID safe)", attribution: attrMatch?.[1]?.trim() || null };
   }
 

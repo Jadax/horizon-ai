@@ -162,7 +162,7 @@ async function approveJobHandler(req, res) {
       target_region: primary?.result?.region,
       publish_schedule: primary?.result?.publishAt?.toISOString(),
       published_to: results.map((r) => ({ channel: r.channel, videoId: r.result?.videoId })),
-      status: primary?.result?.success ? "Scheduled" : "Rendered",
+      status: primary?.result?.success ? (primary.result.published ? "Published" : "Scheduled") : "Rendered",
     });
     res.json({ ok: true, channels: results.length, primary: primary?.result });
   } catch (err) {
