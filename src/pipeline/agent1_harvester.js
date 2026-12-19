@@ -32,14 +32,21 @@ export async function harvestAllCandidates(niche, jobId = null) {
     );
     const tag = (items, source) => items.map((i) => ({ ...i, source }));
 
-    for (const feedUrl of enabled.has("rss") ? niche.rss_feeds || [] : []) {
+    const rssUrls = enabled.has("rss") ? niche.rss_feeds || [] : [];
+    const rssResults = await Promise.all(rssUrls.map(async (feedUrl) => {
         try {
-            const items = await fetchRSSFeed(feedUrl);
-            candidates.push(...tag(items, new URL(feedUrl).hostname));
-            await log(`RSS ${new URL(feedUrl).hostname}: ${items.length} candidates`);
+            return { feedUrl, items: await fetchRSSFeed(feedUrl) };
         } catch (err) {
-            await log(`RSS feed failed (${feedUrl}): ${err.message}`, "warn");
+            return { feedUrl, error: err.message };
         }
+    }));
+    for (const result of rssResults) {
+        if (result.error) {
+            await log(`RSS feed failed (${result.feedUrl}): ${result.error}`, "warn");
+            continue;
+        }
+        candidates.push(...tag(result.items, new URL(result.feedUrl).hostname));
+        await log(`RSS ${new URL(result.feedUrl).hostname}: ${result.items.length} candidates`);
     }
 
     const socialFeeds = niche.social_rss_feeds || [];
@@ -259,21 +266,24 @@ async function rerankCandidates(candidates, niche, jobId, intel = null) {
             tier: "fast",
             temperature: 0.15,
             label: "candidateRerank",
-            maxTokens: 900,
+            // 8 dimensions x 18 candidates needs ~1.5-2k tokens; 900 truncated
+            // the JSON and silently fell back to raw trend ranking.
+            maxTokens: 2200,
             messages: [
                 {
                     role: "system",
-                    content: `You are a ruthless short-form executive producer scoring topic candidates for a short-video channel. Score EVERY candidate on seven dimensions, each 1-10:
+                    content: `You are a ruthless short-form executive producer scoring topic candidates for a high-RPM explainer channel aimed at broad English-speaking audiences in the US/UK/CA/AU plus India and Southeast Asia. Score EVERY candidate on eight dimensions, each 1-10:
 - mass_curiosity: would a broad, all-ages audience genuinely want this explained? (niche in-jokes, local news, personal posts score low)
 - explainability: is there a real story/mechanism to teach in 45 seconds with a surprising payoff?
 - evergreen: will this still be worth watching in five years? (news cycles, drama, memes score low)
-- audience_pull: a concrete curiosity, stakes, or emotional hook for this niche.
+- audience_pull: a concrete curiosity, stakes, or emotional hook for this audience.
 - factual_grounding: enough verifiable detail to make a truthful short without filling gaps.
 - visualability: can a viewer SEE specific people, objects, actions, locations, or a truthful simple metaphor for most of the story? Broad mood-only visuals score low.
 - novelty: not an obvious repeat or generic update.
-Do not reward tragedy, outrage, or celebrity alone without a specific story.
+- rpm_potential: advertiser value + purchase-intent audience: personal finance/money/investing, AI & software tools, business/startups/productivity, health/longevity, education/careers score 8-10; generic science trivia or entertainment-only topics score 3-5. High value only if the angle is genuinely useful to that audience.
+Do not reward tragedy, outrage, or celebrity alone without a specific story. Do not pick medical-claim or financial-guarantee topics that would fail compliance.
 If current_niche_intel is supplied, use it as a tiebreaker: favor candidates whose underlying question/angle matches a proven over-performing lane or hook angle RIGHT NOW, without sacrificing evergreen value, factual grounding, or visualability.
-Return JSON only: {"scores":[{"index":0,"mass_curiosity":5,"explainability":5,"evergreen":5,"audience_pull":5,"factual_grounding":5,"visualability":5,"novelty":5}]}` ,
+Return JSON only: {"scores":[{"index":0,"mass_curiosity":5,"explainability":5,"evergreen":5,"audience_pull":5,"factual_grounding":5,"visualability":5,"novelty":5,"rpm_potential":5}]}` ,
                 },
                 {
                     role: "user",
@@ -300,11 +310,15 @@ Return JSON only: {"scores":[{"index":0,"mass_curiosity":5,"explainability":5,"e
             const grounded = num(score.factual_grounding);
             const visual = num(score.visualability);
             const production = num(score.audience_pull) + grounded + visual + num(score.novelty);
+            const rpmPotential = num(score.rpm_potential);
             // A factually thin or unshowable story cannot enter the autopilot
             // pipeline, however attractive its raw trend score.
             const eligible = grounded >= 7 && visual >= 7 && production >= 26;
-            const blend = (curiosity / 30) * (explainer ? 0.55 : 0.25) + (production / 40) * (explainer ? 0.45 : 0.75);
-            return { ...candidate, _curiosityScore: curiosity, _productionScore: production, _productionEligible: eligible, _blendScore: blend };
+            // High-RPM advertiser-value lens adds 15% weight for monetizable
+            // verticals (finance/AI/software/business/health/education) on top
+            // of curiosity and production readiness.
+            const blend = (curiosity / 30) * (explainer ? 0.5 : 0.25) + (production / 40) * (explainer ? 0.35 : 0.6) + (rpmPotential / 10) * 0.15;
+            return { ...candidate, _curiosityScore: curiosity, _productionScore: production, _rpmPotential: rpmPotential, _productionEligible: eligible, _blendScore: blend };
         });
         scored.sort((a, b) => Number(b._productionEligible) - Number(a._productionEligible) || b._blendScore - a._blendScore);
         const eligibleCount = scored.filter((c) => c._productionEligible).length;

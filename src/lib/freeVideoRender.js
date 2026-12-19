@@ -584,7 +584,10 @@ async function renderWithFFmpeg(payload, jobId) {
     for (const timeSec of thumbTimes) {
       const thumbnailFile = path.join(tmpDir, `horizon-cover-${randomUUID()}.png`);
       try {
-        await execFileAsync(ffmpeg, ['-y', '-ss', String(timeSec), '-i', outputFile, '-frames:v', '1', '-vf', 'scale=1080:1920', thumbnailFile], { timeout: 60000 });
+        // Punchy Shorts cover: 9:16 1080x1920 with subtle contrast/saturation
+        // lift + light sharpening so the hook-text frame stays crisp and
+        // readable at channel-grid size.
+        await execFileAsync(ffmpeg, ['-y', '-ss', String(timeSec), '-i', outputFile, '-frames:v', '1', '-vf', 'scale=1080:1920:flags=lanczos,eq=contrast=1.08:saturation=1.18:brightness=0.02,unsharp=5:5:0.5', thumbnailFile], { timeout: 60000 });
         thumbnailFiles.push(thumbnailFile);
       } catch (err) {
         console.error(`[FFmpeg] Cover extraction at ${timeSec}s failed (non-fatal, skipping this variant):`, err.message);

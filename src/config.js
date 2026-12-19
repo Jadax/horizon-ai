@@ -40,7 +40,12 @@ export const config = {
   // call fails, and TTS_ENGINE=gtts still works via a python3 subprocess.
   ttsEngine: process.env.TTS_ENGINE || 'gemini',
   ttsApiUrl: process.env.TTS_API_URL || 'http://localhost:5000/tts',
-  ttsFallback: process.env.TTS_FALLBACK || 'gtts',
+  ttsFallback: process.env.TTS_FALLBACK || 'edge',
+  // Free Microsoft Edge neural voice used by the "edge" engine / fallback
+  // (edge-tts Python package, no API key). en-IN / en-SG voices are natural
+  // Indian/Southeast-Asian English options; override per niche via
+  // editing_style_preset.edgeVoice.
+  edgeVoice: process.env.EDGE_TTS_VOICE || 'en-IN-PrabhatNeural',
   
   // ─── Free Video Render ──────────────────────────────────────────────
   renderEngine: process.env.RENDER_ENGINE || 'ffmpeg',

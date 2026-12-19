@@ -33,7 +33,7 @@ async function buildIntel(niche) {
     Array.isArray(preset.intelSeeds) && preset.intelSeeds.length
       ? preset.intelSeeds
       : ["science explained", "how does it work", "why do we", "what if"]
-  ).filter(Boolean).slice(0, 3);
+  ).filter(Boolean).slice(0, 4);
 
   const yt = await youtubeClient(niche.target_channel || "primary");
   const publishedAfter = new Date(Date.now() - 30 * 86400000).toISOString();

@@ -113,7 +113,7 @@ Viewer retention is the #1 factor for the YouTube algorithm. Every line must ser
 - **HOOK SELECTION:** draft at least 5 different first-3-second hooks internally (different archetypes: shocking stat, outcome-first, pattern interrupt, curiosity gap, contrarian). Pick the one that works muted/on text alone and is 100% true to the script. List the 3 best in "hook_candidates" and set "hook_text" to your winner (3-6 words, ALL-CAPS-ready, no hashtags/emoji).
 - **ORIGINAL PERSPECTIVE:** at least one line must go beyond restating what happened and offer an actual take — why it matters, what it reveals, a specific implication, a judgment call. Not a generic editorial aside like "and that's crazy" — a concrete, specific point of view a viewer could disagree with.
 - **SUBSCRIBE CTA (if LOOP_MODE=false):** Fold a single natural subscribe/follow nudge into the final line or the sentence just before it — phrased as part of the narration a real person would say, never a bolted-on "smash that subscribe button." Skip it entirely if the topic's tone makes any self-reference feel forced.
-- **TONE:** write like a sharp, casual friend explaining something interesting out loud, not like a press release or a textbook. Contractions are good ("it's", "you're", "that's"). Read every sentence out loud in your head before finalizing it — if it sounds stiff, formal, or like something a narrator would read off a teleprompter, rewrite it looser.
+- **TONE / HUMANIZED WRITING (CRITICAL):** write like a sharp, real human creator explaining something over coffee — never like ChatGPT. Grade-7 vocabulary, simple clear sentences (one idea per sentence, mostly 6-14 words), contractions are good ("it's", "you're", "that's"). Vary sentence length; use concrete nouns and active verbs; explain any jargon in passing. NEVER use AI-tells or clichés: "Here's the thing", "Here's the kicker", "But here's where it gets wild", "It's not just X, it's Y", "mind-blowing", "game-changer", "You won't believe", "This changes everything", forced three-item lists, or back-to-back rhetorical questions. Read every sentence out loud in your head — if it sounds stiff, formal, or like a narrator reading a teleprompter, rewrite it looser and simpler.
 - **PUNCTUATION:** never use an em dash (—) or en dash (–) anywhere in the script, full stop — not just when it's jammed against a word with no space. Also avoid colons and semicolons — they read as written-for-the-page structure, not something a person would actually say out loud. Use a comma, a period, or just start a new sentence instead.
 - **BANNED WORDS/PHRASES:** these are the words that instantly read as AI-generated to anyone paying attention, so none of them appear anywhere in the script, title, or description: "delve", "delving", "testament", "moreover", "furthermore", "tapestry", "boasts", "navigate" (as in "navigate this landscape"), "landscape" (used metaphorically, e.g. "the gaming landscape"), "realm", "elevate", "unleash", "unlock" (metaphorical), "game-changer", "in today's world", "in the world of", "when it comes to", "it's worth noting", "it's important to note", "dive into", "dive deep", "underscore", "underscores", "bustling", "vibrant" (as filler), "myriad", "plethora", "robust" (as filler), "seamless" (as filler), "cutting-edge" (as filler), "unprecedented" (unless literally true and specific).
 - Simple spoken language. Short sentences. Every sentence earns the next.
@@ -184,7 +184,13 @@ that actually plays. Work through these steps:
 5. Keep it in the 30-50 character sweet spot (the universal range across
    11 niches — survives mobile truncation at ~60-70 chars and fits both the
     keyword and the hook); if the specific hook genuinely needs more room to
-    stay accurate, prioritize accuracy over the limit.
+    stay accurate, prioritize accuracy over the limit. HUMANIZED TITLE STYLE:
+   write like a smart creator, not an ad — active voice, concrete nouns/verbs,
+   plain words, no clickbait clichés ("You won't believe", "This changes
+   everything", "Nobody talks about", "Insane", "Shocking"), no ALL-CAPS
+   words except acronyms, no emoji, no quotes. Front-load the main searchable
+   keyword when the topic is a "why/how/what" query, and make it instantly
+   clear to a viewer in the US, UK, India or Southeast Asia.
 6. EXTRACT TITLE_KEYWORDS. List 5-8 keywords or short phrases that people
    actually search for in this niche that are embedded verbatim in the title
    (real search terms from the topic/context, never made-up ones). These
@@ -291,6 +297,9 @@ export async function writeScript(niche, topic, loreContext, jobId) {
     `LOOP_MODE: ${loopMode}`,
     niche.editing_style_preset?.voiceBrief
       ? `BRAND VOICE (must sound like THIS channel, not a generic explainer — match its vocabulary, humor, and cadence while staying clear and factual): ${niche.editing_style_preset.voiceBrief}`
+      : null,
+    niche.editing_style_preset?.highRpmFocus
+      ? `HIGH-RPM + LARGE-MARKET LENS: this channel is monetized by high-value advertisers (personal finance/money psychology, AI & software tools, business/productivity, health science, education/careers) and targets English-speaking audiences in the US/UK/CA/AU plus India and Southeast Asia. When truthful to the source, steer the angle toward the money / career / health / tech / everyday-decision implication (the viewer's wallet, body, work or phone). Write clean global English that travels across those markets: avoid US-only slang, local references or in-jokes unless the topic requires them, and avoid medical-cure or guaranteed-income claims.`
       : null,
     `TARGET_WORDS_MIN: ${wordsMin}`,
     `TARGET_WORDS_MAX: ${wordsMax}`,

@@ -105,6 +105,12 @@ with a scheduled `publishAt` slot instead. On hosts without a working cron,
 `npm run daily` is an idempotent once-per-UTC-day wrapper (used by the local
 Windows Task Scheduler task `HorizonAI Daily`).
 
+### 3.21 high-RPM / market notes
+- **High-RPM positioning**: Explain channel focuses on personal finance/money psychology, AI & software productivity, business, health and education — high advertiser CPM verticals — written in clean global English for US/UK/CA/AU + India/SEA audiences. Reranker scores `rpm_potential`; RSS feeds include Mint Money, The Hindu Business, ET Industry, NerdWallet, TechCrunch, MIT Tech Review, The Conversation Business/Health.
+- **Humanized writing**: grade-7 simple sentences, no AI clichés (extended banned list), humanized active-voice titles, 5 candidates selected for accuracy+curiosity, succinct 30–40s scripts.
+- **Free premium voices**: Gemini 3.8 Flash TTS primary; Edge neural TTS (`edge-tts`, free 400+ voices incl. `en-IN-PrabhatNeural`, `en-SG-*`, `hi-IN-*`) is the automatic quality fallback before gTTS (`TTS_ENGINE=edge` also supported).
+- **Thumbnails**: rendered 9:16 1080x1920 covers (hook frame, contrast/saturation/sharpened). YouTube Shorts custom-thumbnail API is currently 403 (needs YPP Shorts-thumbnail rollout); upload manually via Studio video details → Upload file or pick a frame. External free tools (VidRush has no free tier; InVideo/Fliki free tiers have watermarks/limits/non-commercial terms; Kling/Hailuo free credits watermark) were evaluated and rejected in favour of the self-hosted pipeline.
+
 ### 3.20 engine notes
 - **Story**: every script is written as TOP-DOWN + SCQR (Situation → Complication → Question → Resolution) + SO-WHAT, with 5 title candidates, 3 hook candidates (`hook_style` tracked for learning), curated `hashtags`, and a pinned-comment debate prompt. The critic enforces the same rubric.
 - **Live niche intelligence**: `lib/nicheIntel.js` pulls real last-30-day top Shorts for the niche via the YouTube Data API and distills winning hooks/title structures/lanes into both topic rerank and writing prompts. `lib/creativeFeedback.js` feeds back your own winners/losers, retention/CTR, hook archetypes, viewer comments and an anti-template variation brief.

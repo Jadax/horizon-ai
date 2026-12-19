@@ -64,4 +64,6 @@ export const BANNED_WORDS = [
   "it's important to note", "dive into", "dive deep", "underscore",
   "underscores", "bustling", "myriad", "plethora", "cutting-edge",
   "unprecedented", "vibrant", "seamless", "robust", "insane",
+  "here's the thing", "here's the kicker", "where it gets wild", "mind-blowing",
+  "mind blowing", "you won't believe", "this changes everything", "it's not just",
 ];

@@ -253,7 +253,10 @@ async function runPipelineForNicheBody(niche) {
       geminiVoice,
       jobId,
       decision.target_duration_seconds + 15,
-      { lang: niche.language === "hi" ? "hi" : "en" }
+      {
+        lang: niche.language === "hi" ? "hi" : "en",
+        edgeVoice: niche.editing_style_preset?.edgeVoice || preset.edgeVoice || null,
+      }
     );
     const cuts = await calculateTrims(scriptOut.script, clips, preset, jobId, words, duration);
     usage.openai_tokens += cuts._usage?.tokens || 0;
@@ -268,7 +271,7 @@ async function runPipelineForNicheBody(niche) {
     // than generic "subscribe"). Kept out of the spoken loop so the replay
     // seam stays seamless.
     const channelCta = niche.editing_style_preset?.channelCta
-      || (niche.editing_style_preset?.explainerMode ? "Follow for a new 30-second mystery every day." : null);
+      || (niche.editing_style_preset?.explainerMode ? "Follow for a new 30-second breakdown every day." : null);
     if (channelCta && !String(scriptOut.description || "").includes(channelCta)) {
       scriptOut.description = `${scriptOut.description}\n\n${channelCta}`;
     }

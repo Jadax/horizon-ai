@@ -143,12 +143,20 @@ export async function synthesizeVoiceover(script, voiceId, jobId, expectedMaxSec
         let audioBuffer, words;
         for (let attempt = 1; ; attempt++) {
             if (attempt >= 3) {
-                await logEvent("Agent 3", `Falling back to gtts for this run (primary engine unavailable)`, { jobId, level: "warn" });
-                let gttsAudio = await synthesizeSpeech(script, voiceId, { speed: 1.0, lang, engine: 'gtts' });
-                gttsAudio = await removeSilence(gttsAudio);
-                const wholeDur = (await probeAudioDuration(gttsAudio)) || (script.split(/\s+/).length / 1.7);
+                // Free high-quality fallback chain: Edge neural TTS (400+
+                // voices, en-IN/en-SG/hi-IN, no key) -> gTTS if Edge is unreachable.
+                const fallbackEngine = String(process.env.TTS_FALLBACK || config.ttsFallback || 'edge').toLowerCase();
+                await logEvent("Agent 3", `Falling back to ${fallbackEngine} for this run (primary Gemini TTS unavailable)`, { jobId, level: "warn" });
+                let fallbackAudio = await synthesizeSpeech(script, options.edgeVoice || voiceId, {
+                    speed: 1.0,
+                    lang,
+                    engine: fallbackEngine === 'gtts' ? 'gtts' : 'edge',
+                    edgeVoice: options.edgeVoice,
+                });
+                fallbackAudio = await removeSilence(fallbackAudio);
+                const wholeDur = (await probeAudioDuration(fallbackAudio)) || (script.split(/\s+/).length / 2.4);
                 words = timedWordsForChunk(script, null, wholeDur, 0);
-                audioBuffer = gttsAudio;
+                audioBuffer = fallbackAudio;
                 break;
             }
             try {

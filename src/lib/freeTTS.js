@@ -19,7 +19,8 @@ let pythonBinPromise = null;
 async function resolvePythonBin() {
   if (!pythonBinPromise) {
     pythonBinPromise = (async () => {
-      for (const bin of ['python3', 'python']) {
+      const bins = process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python'];
+      for (const bin of bins) {
         try {
           await execFileAsync(bin, ['--version'], { timeout: 5000 });
           return bin;
@@ -41,6 +42,8 @@ export async function synthesizeSpeech(text, voiceId = null, options = {}) {
         return await synthesizeElevenLabs(text, voiceId, options);
       case 'gtts':
         return await synthesizeGTTS(text, options);
+      case 'edge':
+        return await synthesizeEdgeTTS(text, voiceId, options);
       case 'chatterbox':
         return await synthesizeChatterbox(text, voiceId, options);
       case 'fish-speech':
@@ -216,6 +219,33 @@ async function synthesizePiper(text, voiceId, options) {
   return audio;
 }
 
+/**
+ * Microsoft Edge neural TTS via the free open-source `edge-tts` Python
+ * package (no API key, 400+ voices incl. en-IN / en-SG / hi-IN). Used as the
+ * quality fallback before robotic gTTS; also selectable via TTS_ENGINE=edge.
+ */
+async function synthesizeEdgeTTS(text, voiceId, options) {
+  const tmpText = path.join(tmpdir(), `horizon-edge-in-${randomUUID()}.txt`);
+  const tmpOut = path.join(tmpdir(), `horizon-edge-${randomUUID()}.mp3`);
+  const voice = /^[a-z]{2}-[A-Z]{2}-/.test(String(voiceId || ''))
+    ? String(voiceId)
+    : /^[a-z]{2}-[A-Z]{2}-/.test(String(options.edgeVoice || ''))
+      ? String(options.edgeVoice)
+      : config.edgeVoice || 'en-IN-PrabhatNeural';
+  const rate = options.rate || '+0%';
+  await writeFile(tmpText, String(text || ''), 'utf8');
+  try {
+    const pythonBin = await resolvePythonBin();
+    await execFileAsync(pythonBin, ['-m', 'edge_tts', '--voice', voice, `--rate=${rate}`, '--file', tmpText, '--write-media', tmpOut], { timeout: 90000 });
+    const audio = await readFile(tmpOut);
+    if (audio.length < 1000) throw new Error('edge-tts returned empty audio');
+    return audio;
+  } finally {
+    await unlink(tmpText).catch(() => {});
+    await unlink(tmpOut).catch(() => {});
+  }
+}
+
 async function synthesizeGTTS(text, options) {
   const tmpText = path.join(tmpdir(), `horizon-tts-in-${randomUUID()}.txt`);
   const tmpOut = path.join(tmpdir(), `horizon-tts-${randomUUID()}.mp3`);
@@ -244,6 +274,13 @@ async function synthesizeGTTS(text, options) {
 export async function checkTTSEngine() {
   if (PRIMARY_ENGINE === 'gemini') return Boolean(config.geminiKey);
   if (PRIMARY_ENGINE === 'elevenlabs') return Boolean(config.elevenlabsKey);
+  if (PRIMARY_ENGINE === 'edge') {
+    try {
+      const pythonBin = await resolvePythonBin();
+      await execFileAsync(pythonBin, ['-c', 'import edge_tts'], { timeout: 8000 });
+      return true;
+    } catch { return false; }
+  }
   if (['chatterbox', 'fish-speech', 'coqui'].includes(PRIMARY_ENGINE)) {
     try {
       const res = await axios.get(TTS_API_URL.replace(/\/(synthesize|tts)$/, '/health'), { timeout: 5000 });
