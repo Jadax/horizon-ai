@@ -64,7 +64,8 @@ Dashboard: run buttons per niche (DB-driven bar), trending explorer, SSE stream,
 - Gemini free models for THIS key: gemini-flash-latest/gemini-3.5-flash time out or 503 (do not use); gemini-3.5-flash-lite (smart tier), gemini-flash-lite-latest / gemini-3.1-flash-lite (fast/reliable), gemini-2.5-flash-preview-tts. No OpenAI.
 - Supabase project slbbcuhyiqlbgoacsxhw auto-paused after ~2 months idle (DNS NXDOMAIN/521, restored via dashboard Resume). If pipeline can't reach Supabase, check for a paused free-tier project first.
 - YouTube OAuth app is now "In production" (was Testing → refresh tokens expired after 7 days → invalid_grant). Scope = youtube.force-ssl + yt-analytics.readonly. Primary channel = MythosVibe (brand account under sharma.tushant@gmail.com). Local .env token is current; Cloud Run env token is stale until redeploy.
-- Cloud Run project horizon-ai-502610 has billingEnabled:false (free trial ended) — `gcloud run deploy`/Scheduler API blocked; existing service returns 500. Daily automation runs locally via Windows Task Scheduler → `npm run daily` (scripts/daily-run.mjs, once per UTC day, max 3 attempts).
+- Cloud Run project horizon-ai-502610 has billingEnabled:false (free trial ended) — `gcloud run deploy`/Scheduler API blocked; existing service returns 500.
+- Live automation is dual-path, both call `npm run daily` (scripts/daily-run.mjs): (1) GitHub Actions `.github/workflows/daily.yml` at 06:25 UTC (remote, primary; repo secrets GEMINI/SUPABASE/PEXELS/PIXABAY/GOOGLE_* are set), (2) local Windows Task Scheduler "HorizonAI Daily" every 4h. The DB-backed wrapper guards against duplicates across machines (running job <45min, successful job today, or 3 attempts today → skip) and also runs stats refresh + daily learning + Agent 7 engagement every invocation.
 
 <!-- ── VOLATILE OPS STATUS: edit freely below this line; everything above is stable and cache-friendly ── -->
 

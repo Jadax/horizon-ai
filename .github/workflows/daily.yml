@@ -1,0 +1,64 @@
+name: Horizon AI Daily
+
+on:
+  schedule:
+    # 06:25 UTC daily — local Task Scheduler fires at :15 UTC; this is the
+    # off-machine fallback when the dev box is off. The DB guard in
+    # scripts/daily-run.mjs prevents a duplicate run if the local one won.
+    - cron: "25 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: horizon-ai-daily
+  cancel-in-progress: false
+
+jobs:
+  daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-pip ffmpeg fontconfig fonts-dejavu-core
+          pip3 install --break-system-packages --no-cache-dir gTTS yt-dlp
+
+      - name: Install Node dependencies
+        run: npm ci --omit=dev
+
+      - name: Run daily automation
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REDIRECT_URI: ${{ secrets.GOOGLE_REDIRECT_URI }}
+          GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+          TTS_ENGINE: gemini
+          GEMINI_TTS_MODEL: gemini-3.8-flash-tts
+          RENDER_ENGINE: ffmpeg
+          IMAGE_ENGINE: pollinations
+          VISUAL_QUALITY_GATE: "true"
+          ENABLE_AI_CUTAWAY: "true"
+          AUTOPILOT: "true"
+          PUBLISH_IMMEDIATELY: "true"
+          PUBLISH_PLATFORMS: youtube
+          VIDEOS_PER_RUN: "1"
+          CONTENT_QUALITY_THRESHOLD: "78"
+          SUBTITLE_SYNC_PRECISION_MS: "50"
+          AUTO_ENGAGE: "true"
+          LEO_INBOX_DIR: leo_inbox
+        run: npm run daily
