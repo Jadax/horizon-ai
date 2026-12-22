@@ -13,6 +13,7 @@ import { learnedUploadHour } from "../lib/performanceTracker.js";
 import { matchAffiliateProducts } from "../lib/monetization.js";
 import { complianceScan } from "../lib/compliance.js";
 import { resolveYoutubeToken, resolveInstagramCreds, resolveTiktokCreds } from "../lib/linkedChannels.js";
+import { addVideoToPlaylist } from "../lib/youtubePlaylists.js";
 
 const REGIONS = [
   { name: "India", tzOffset: 5.5, peakHour: 19 },
@@ -301,6 +302,13 @@ export async function uploadScheduled({ videoUrl, title, description, tags, comm
       } catch (commentErr) {
         await logEvent("Agent 5", `Comment CTA failed (non-fatal): ${commentErr.message}`, { jobId, level: "warn" });
       }
+      // Sort the new Short into its themed playlist for bingeable shelves.
+      await addVideoToPlaylist(channelKey, data.id, {
+        title,
+        description: finalDescription,
+        hashtags: publishPackage?.metadata?.hashtags || [],
+        jobId,
+      });
       publishedTo.push({ platform: 'youtube', videoId: data.id, status: 'scheduled' });
       // Multi-channel fan-out: (pipeline_log_id, platform) is the upsert key,
       // so a second channel's upload would silently overwrite the first

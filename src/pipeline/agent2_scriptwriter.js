@@ -190,7 +190,11 @@ that actually plays. Work through these steps:
    everything", "Nobody talks about", "Insane", "Shocking"), no ALL-CAPS
    words except acronyms, no emoji, no quotes. Front-load the main searchable
    keyword when the topic is a "why/how/what" query, and make it instantly
-   clear to a viewer in the US, UK, India or Southeast Asia.
+   clear to a viewer in the US, UK, India or Southeast Asia. NEVER title like
+   generic advice, a listicle or a checklist ("How to...", "7 things...",
+   "Tips...", "Why you should...", "Guide to...") — even on money/health
+   topics lead with a paradox, tension, or consequence (e.g. "Your Fund's
+   Best Year Is a Warning" beats "Why Checking Returns First Is a Trap").
 6. EXTRACT TITLE_KEYWORDS. List 5-8 keywords or short phrases that people
    actually search for in this niche that are embedded verbatim in the title
    (real search terms from the topic/context, never made-up ones). These

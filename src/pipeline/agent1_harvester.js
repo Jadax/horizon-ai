@@ -317,7 +317,7 @@ Return JSON only: {"scores":[{"index":0,"mass_curiosity":5,"explainability":5,"e
             // High-RPM advertiser-value lens adds 15% weight for monetizable
             // verticals (finance/AI/software/business/health/education) on top
             // of curiosity and production readiness.
-            const blend = (curiosity / 30) * (explainer ? 0.5 : 0.25) + (production / 40) * (explainer ? 0.35 : 0.6) + (rpmPotential / 10) * 0.15;
+            const blend = (curiosity / 30) * (explainer ? 0.45 : 0.25) + (production / 40) * (explainer ? 0.30 : 0.55) + (rpmPotential / 10) * (explainer ? 0.25 : 0.20);
             return { ...candidate, _curiosityScore: curiosity, _productionScore: production, _rpmPotential: rpmPotential, _productionEligible: eligible, _blendScore: blend };
         });
         scored.sort((a, b) => Number(b._productionEligible) - Number(a._productionEligible) || b._blendScore - a._blendScore);

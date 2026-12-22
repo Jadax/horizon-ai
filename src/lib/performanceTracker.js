@@ -19,9 +19,11 @@ async function fetchAnalyticsMetrics(channelKey, videoIds) {
       ids: "channel==MINE",
       startDate,
       endDate,
-      // YouTube Analytics API v2 uses singular `dimension` (plural returns
-      // 400 "query is not supported").
-      dimension: "video",
+      // Per-video report needs plural `dimensions=video` AND sort/maxResults
+      // (singular `dimension` silently returns aggregate-only rows with no
+      // video column, which made every per-video lookup come back empty).
+      dimensions: "video",
+      sort: "-views",
       maxResults: 200,
     };
     let rows = [];
@@ -29,26 +31,19 @@ async function fetchAnalyticsMetrics(channelKey, videoIds) {
     try {
       const resp = await ytAnalytics.reports.query({
         ...base,
-        metrics: "views,averageViewDuration,averageViewPercentage,likes,comments,subscribersGained,impressions,impressionClickThroughRate",
-        sort: "-views",
+        metrics: "views,averageViewDuration,averageViewPercentage,likes,comments,subscribersGained,shares",
       });
       headers = (resp.data.columnHeaders || []).map((h) => h.name);
       rows = resp.data.rows || [];
-    } catch {
-      // Some channels/periods lack impressions metrics — fall back to core metrics.
-      const resp = await ytAnalytics.reports.query({
-        ...base,
-        metrics: "views,averageViewDuration,averageViewPercentage,likes,comments,subscribersGained",
-        sort: "-views",
-      });
-      headers = (resp.data.columnHeaders || []).map((h) => h.name);
-      rows = resp.data.rows || [];
+    } catch (err) {
+      await logEvent("Performance Tracker", `Analytics video query failed: ${String(err.message || err).slice(0, 120)}`, { level: "warn" });
     }
     const idx = (name) => headers.indexOf(name);
     const iVideo = idx("video");
     const iPct = idx("averageViewPercentage");
     const iCtr = idx("impressionClickThroughRate");
     const iSubs = idx("subscribersGained");
+    const iShares = idx("shares");
     for (const row of rows) {
       const id = row[iVideo];
       if (!id) continue;
@@ -56,6 +51,7 @@ async function fetchAnalyticsMetrics(channelKey, videoIds) {
         avgViewPct: iPct >= 0 ? Number(row[iPct]) : null,
         ctr: iCtr >= 0 ? Number(row[iCtr]) : null,
         subsGained: iSubs >= 0 ? Number(row[iSubs]) : null,
+        shares: iShares >= 0 ? Number(row[iShares]) : null,
       });
     }
     if (!out.size) await logEvent("Performance Tracker", `Analytics returned no rows for channel "${channelKey}"`, { level: "warn" });
@@ -71,7 +67,7 @@ export async function refreshPublishedStats(minAgeHours = 6, refreshIntervalHour
 
   const { data: jobs, error } = await supabase
     .from("pipeline_logs")
-    .select("id, niche, youtube_video_id, target_channel, stats_updated_at, title, description, affiliate_products, affiliate_revenue")
+    .select("id, niche, youtube_video_id, target_channel, stats_updated_at, title, description, affiliate_products, affiliate_revenue, quality_report")
     .not("youtube_video_id", "is", null)
     .lte("publish_schedule", cutoff)
     .or(`stats_updated_at.is.null,stats_updated_at.lte.${staleCutoff}`)
@@ -101,10 +97,19 @@ export async function refreshPublishedStats(minAgeHours = 6, refreshIntervalHour
         const views = parseInt(stats?.viewCount || "0", 10);
         const likes = parseInt(stats?.likeCount || "0", 10);
         const comments = parseInt(stats?.commentCount || "0", 10);
+        // Extra growth signals that have no dedicated column live in the
+        // existing quality_report jsonb (subscriber conversion + shares are
+        // the two metrics the income/growth loop optimises next).
+        const prevQr = j.quality_report && typeof j.quality_report === "object" ? j.quality_report : {};
+        const extraQr = {};
+        if (Number.isFinite(a?.avgViewPct)) extraQr.yt_avg_view_percentage = Number(a.avgViewPct.toFixed(1));
+        if (Number.isFinite(a?.subsGained)) extraQr.yt_subscribers_gained = Number(a.subsGained);
+        if (Number.isFinite(a?.shares)) extraQr.yt_shares = Number(a.shares);
         const statsPatch = {
           ...(stats ? { yt_views: views, yt_likes: likes, yt_comments: comments } : {}),
           ...(Number.isFinite(a?.avgViewPct) ? { yt_avg_view_percentage: Number(a.avgViewPct.toFixed(1)) } : {}),
           ...(Number.isFinite(a?.ctr) && a.ctr > 0 ? { yt_ctr: Number(a.ctr.toFixed(2)) } : {}),
+          ...(Object.keys(extraQr).length ? { quality_report: { ...prevQr, ...extraQr } } : {}),
           stats_updated_at: new Date().toISOString(),
         };
         

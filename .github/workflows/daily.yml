@@ -2,10 +2,11 @@ name: Horizon AI Daily
 
 on:
   schedule:
-    # 06:25 UTC daily — local Task Scheduler fires at :15 UTC; this is the
-    # off-machine fallback when the dev box is off. The DB guard in
-    # scripts/daily-run.mjs prevents a duplicate run if the local one won.
-    - cron: "25 6 * * *"
+    # Four trigger slots/day for a 2-video/day target. GitHub's free scheduler
+    # can delay a run by hours, so extra slots ensure both daily uploads still
+    # happen even when the local machine is off; daily-run.mjs enforces the
+    # target count + in-flight DB guard across every runner.
+    - cron: "25 6,10,14,18 * * *"
   workflow_dispatch:
 
 permissions:
@@ -60,5 +61,6 @@ jobs:
           CONTENT_QUALITY_THRESHOLD: "78"
           SUBTITLE_SYNC_PRECISION_MS: "50"
           AUTO_ENGAGE: "true"
+          DAILY_VIDEO_TARGET: "2"
           LEO_INBOX_DIR: leo_inbox
         run: npm run daily

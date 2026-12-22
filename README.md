@@ -105,6 +105,11 @@ with a scheduled `publishAt` slot instead. On hosts without a working cron,
 `npm run daily` is an idempotent once-per-UTC-day wrapper (used by the local
 Windows Task Scheduler task `HorizonAI Daily`).
 
+### 3.22 income/growth notes
+- **2/day cadence**: `DAILY_VIDEO_TARGET=2`, GitHub Actions 4 cron slots/day + local Task Scheduler; wrapper has stale-job watchdog and in-flight/attempt caps.
+- **Analytics loop live**: per-video averageViewPercentage / subscribersGained / shares via YouTube Analytics (stored in `quality_report` jsonb); 48h Shorts maturity feeds Bayesian posteriors + creative feedback.
+- **Auto-playlists + channel branding**: new uploads auto-sorted into Money & Wealth / AI & Tech / Health & Body / Science & Space playlists; channel description/keywords repositioned for high-RPM niches. See `docs/monetization-plan.md` for the YPP tiers, KPI targets and next long-form/affiliate milestones.
+
 ### 3.21 high-RPM / market notes
 - **High-RPM positioning**: Explain channel focuses on personal finance/money psychology, AI & software productivity, business, health and education — high advertiser CPM verticals — written in clean global English for US/UK/CA/AU + India/SEA audiences. Reranker scores `rpm_potential`; RSS feeds include Mint Money, The Hindu Business, ET Industry, NerdWallet, TechCrunch, MIT Tech Review, The Conversation Business/Health.
 - **Humanized writing**: grade-7 simple sentences, no AI clichés (extended banned list), humanized active-voice titles, 5 candidates selected for accuracy+curiosity, succinct 30–40s scripts.

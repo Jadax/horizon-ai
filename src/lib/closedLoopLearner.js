@@ -58,7 +58,9 @@ export async function runWeeklyLearning(now = new Date()) {
   await supabase.from("learning_runs").upsert({ week_start: runWeek, status: "running", started_at: now.toISOString() }, { onConflict: "week_start" });
 
   try {
-    const maturityCutoff = new Date(now.getTime() - 7 * 86400000).toISOString();
+    // Shorts reach meaningful early performance in ~48h; waiting 7 days
+    // delayed the first adaptation loop by almost a week.
+    const maturityCutoff = new Date(now.getTime() - 2 * 86400000).toISOString();
     const { data: jobs, error } = await supabase.from("pipeline_logs")
       .select("id,niche,source_platform,title_pattern,duration_seconds,yt_views,yt_likes,yt_comments,yt_ctr,yt_avg_view_percentage,publish_schedule,preset_snapshot")
       .not("youtube_video_id", "is", null).lte("publish_schedule", maturityCutoff).not("yt_views", "is", null).limit(500);
