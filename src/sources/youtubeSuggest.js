@@ -14,8 +14,8 @@
  */
 let lastRequestAt = 0;
 
-async function fetchSuggestions(seed) {
-  const url = `https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=${encodeURIComponent(seed)}`;
+async function fetchSuggestions(seed, lang = "en") {
+  const url = `https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=${encodeURIComponent(lang)}&q=${encodeURIComponent(seed)}`;
   const res = await fetch(url, {
     headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" },
     signal: AbortSignal.timeout(8000),
@@ -25,7 +25,7 @@ async function fetchSuggestions(seed) {
   return Array.isArray(json) && Array.isArray(json[1]) ? json[1].map(String).filter(Boolean).slice(0, 10) : [];
 }
 
-export async function fetchYouTubeSuggest(seeds, perSeed = 5) {
+export async function fetchYouTubeSuggest(seeds, perSeed = 5, lang = "en") {
   const results = [];
   for (const raw of seeds.slice(0, 4)) {
     // 3s pacing between requests — polite enough for the public suggest
@@ -34,7 +34,7 @@ export async function fetchYouTubeSuggest(seeds, perSeed = 5) {
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     lastRequestAt = Date.now();
     try {
-      const suggestions = await fetchSuggestions(raw);
+      const suggestions = await fetchSuggestions(raw, lang);
       for (const suggestion of suggestions.slice(0, perSeed)) {
         results.push({
           title: suggestion,

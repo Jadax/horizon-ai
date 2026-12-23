@@ -109,8 +109,12 @@ async function runPipelineForNicheBody(niche) {
       decision = await decideFormat(niche, topic, jobId);
       usage.openai_tokens += decision._usage?.tokens || 0;
 
+      const languageCode = niche.language === "hi" ? "hi" : "en";
+      const nicheSlug = String(niche.niche_name || "general").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
       preset = {
         ...applyNicheDefaults(niche.editing_style_preset || {}, niche.niche_name || ""),
+        language: languageCode,
+        storagePrefix: `${languageCode}/${nicheSlug}`,
         wordClipMode: decision.word_clip_mode,
         // Loop-mode matches agent2's rule (maxSeconds <= 70 → loop ending):
         // enables the visual soft-loop outro (tail echoes the frame-1 hook).
@@ -256,6 +260,8 @@ async function runPipelineForNicheBody(niche) {
       {
         lang: niche.language === "hi" ? "hi" : "en",
         edgeVoice: niche.editing_style_preset?.edgeVoice || preset.edgeVoice || null,
+        engine: preset.ttsEngine || null,
+        storagePrefix: preset.storagePrefix,
       }
     );
     const cuts = await calculateTrims(scriptOut.script, clips, preset, jobId, words, duration);
@@ -473,6 +479,9 @@ export async function runFullPipeline() {
   }
 }
 
+const RUNNING_STATUSES = new Set(["Queued", "Sourcing", "Scripting", "Synthesizing", "Rendering", "Uploading"]);
+const SUCCESS_STATUSES = new Set(["Published", "Scheduled", "Rendered", "Awaiting Approval"]);
+
 async function runFullPipelineBody() {
   await logEvent("Pipeline", "═══ Daily loop started ═══");
   const { data: niches, error } = await supabase
@@ -521,9 +530,36 @@ async function runFullPipelineBody() {
         continue;
       }
     }
+    // Per-niche daily output target (editing_style_preset.videosPerDay, e.g.
+    // Explained=2/day, Explained Hindi=1/day). The wrapper can be triggered
+    // several times a day; each trigger tops up any niche still under target.
+    const targetPerDay = Math.max(1, Number(niche.editing_style_preset?.videosPerDay) || Number(process.env.DAILY_VIDEO_TARGET) || 1);
+    const dayStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate())).toISOString();
+    const { data: todayJobs } = await supabase
+      .from("pipeline_logs")
+      .select("id,status,created_at")
+      .eq("niche", niche.niche_name)
+      .gte("created_at", dayStart);
+    const inFlightCutoff = Date.now() - 30 * 60 * 1000;
+    const inFlight = (todayJobs || []).find((j) => RUNNING_STATUSES.has(j.status) && new Date(j.created_at).getTime() >= inFlightCutoff);
+    if (inFlight) {
+      await logEvent("Scheduler", `${niche.niche_name}: job ${inFlight.id.slice(0, 8)} already in flight (${inFlight.status}) — skipping`);
+      continue;
+    }
+    const successCount = (todayJobs || []).filter((j) => SUCCESS_STATUSES.has(j.status)).length;
+    if (successCount >= targetPerDay) {
+      await logEvent("Scheduler", `${niche.niche_name}: ${successCount}/${targetPerDay} videos published today — skipping`);
+      continue;
+    }
+    const attempts = (todayJobs || []).length;
+    if (attempts >= targetPerDay + 2) {
+      await logEvent("Scheduler", `${niche.niche_name}: ${attempts} attempts today — waiting for tomorrow`, { level: "warn" });
+      continue;
+    }
     // One busy niche (e.g. a manual trigger racing the cron) must not kill
     // the rest of the daily loop — skip it and move on.
     try {
+      await logEvent("Pipeline", `${niche.niche_name}: running video ${successCount + 1}/${targetPerDay} today`);
       await runPipelineForNiche(niche);
     } catch (e) {
       if ((e.message || "").includes("in flight")) {

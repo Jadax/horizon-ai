@@ -103,6 +103,14 @@ export async function buildEditPayload({ cuts, voiceoverUrl, words, duration, mu
   if (!preset.wordClipMode && preset.loopMode !== false && headHook && !overlays.some((o) => o.start < total && o.end > total - 1.6)) {
     overlays.push({ text: headHook.text, start: Math.max(0, total - 1.6), end: total });
   }
+  // End-of-Short follow reminder (single CTA after the payoff, visible muted):
+  // shown above the loop hook for the final ~2.2s so it never breaks the loop.
+  if (!preset.wordClipMode && total > 12) {
+    const ctaText = preset.language === "hi"
+      ? "रोज़ नई कहानी — फॉलो करें"
+      : "FOLLOW FOR DAILY BREAKDOWNS";
+    overlays.push({ text: ctaText, start: Math.max(0, total - 2.2), end: total, style: "FollowCta" });
+  }
 
   // SFX layer (playbook spec: sparse one-shot accents at key moments, under
   // the VO). Subtle hook accent right at the open, payoff accent as the loop
@@ -141,6 +149,8 @@ export async function buildEditPayload({ cuts, voiceoverUrl, words, duration, mu
     captions: captionClips(words, preset),
     captionStyle: { ...(preset.caption || {}), fontsize: Number(preset.caption?.fontsize) || defaultFontsize },
     color_preset: preset.color_preset || "classic_white",
+    language: preset.language || "en",
+    storagePrefix: preset.storagePrefix || "",
     // Opt-in 16:9 → 9:16 reframe (editing_style_preset.blurFill): blurred
     // background + fitted subject instead of center-crop, so wide stock/clip
     // subjects aren't cut off. Off by default — center-crop stays the look.

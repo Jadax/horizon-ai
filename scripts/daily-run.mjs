@@ -18,8 +18,6 @@ const stamp = () => new Date().toISOString();
 const log = (msg) => console.log(`[${stamp()}] ${msg}`);
 
 const RUNNING = new Set(["Queued", "Sourcing", "Scripting", "Synthesizing", "Rendering", "Uploading"]);
-const SUCCESS = new Set(["Published", "Scheduled", "Rendered", "Awaiting Approval"]);
-const TARGET_PER_DAY = Math.max(1, Math.min(4, parseInt(process.env.DAILY_VIDEO_TARGET || "2", 10) || 2));
 
 async function runAux(label, fn) {
   try {
@@ -31,7 +29,7 @@ async function runAux(label, fn) {
 }
 
 async function main() {
-  log(`automation run started (target ${TARGET_PER_DAY}/day)`);
+  log("automation run started");
 
   const { data: niches, error: nErr } = await supabase.from("niche_configurations").select("niche_name").eq("active", true);
   if (nErr) throw new Error(`Could not load niches: ${nErr.message}`);
@@ -59,29 +57,11 @@ async function main() {
 
   if (!active.length) { log("no active niches — done"); return; }
 
-  const now = new Date();
-  const startOfDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString();
-  const { data: jobs, error } = await supabase
-    .from("pipeline_logs")
-    .select("id,niche,status,created_at")
-    .in("niche", active)
-    .gte("created_at", startOfDay)
-    .order("created_at", { ascending: false });
-  if (error) throw new Error(error.message);
-
-  const inFlightCutoff = new Date(Date.now() - 30 * 60 * 1000).toISOString();
-  const inFlight = (jobs || []).find((j) => RUNNING.has(j.status) && j.created_at >= inFlightCutoff);
-  if (inFlight) { log(`job ${inFlight.id.slice(0, 8)} is still ${inFlight.status} — skipping pipeline`); return; }
-
-  const successCount = (jobs || []).filter((j) => SUCCESS.has(j.status)).length;
-  if (successCount >= TARGET_PER_DAY) { log(`today already has ${successCount}/${TARGET_PER_DAY} successful jobs — skipping pipeline`); return; }
-
-  const attempts = (jobs || []).length;
-  if (attempts >= TARGET_PER_DAY + 2) { log(`${attempts} attempts today already — waiting for tomorrow`); return; }
-
-  log(`starting pipeline (success ${successCount}/${TARGET_PER_DAY}, attempt ${attempts + 1} today)`);
+  // Per-niche daily targets + in-flight guards live inside runFullPipeline
+  // (editing_style_preset.videosPerDay), so one call tops up every niche that
+  // still needs today's videos (English 2/day, Hindi 1/day, etc.).
   const result = await runFullPipeline();
-  log(`pipeline finished: ${JSON.stringify(result)}`);
+  log(`pipeline finished: ${JSON.stringify(result ?? { ok: true })}`);
 }
 
 main()

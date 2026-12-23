@@ -73,7 +73,8 @@ export function buildPublishPackage({
   // into bare words (#cat #videos) — YouTube indexes the first 3 exactly as
   // written. Niche pools add platform-specific trending tags on top below.
   const GENERIC_HASHTAGS = /^#(shorts|video|videos|news|tips|facts|explained|story|today|way|just|kill|found|lab|life|world|viral|fyp|trending|explore)$/i;
-  const normalizeTag = (h) => `#${String(h || "").replace(/^#+/, "").replace(/[^a-z0-9_]/gi, "").toLowerCase()}`;
+  // Unicode-aware: Devanagari/Hindi hashtags must survive normalization.
+  const normalizeTag = (h) => `#${String(h || "").replace(/^#+/, "").replace(/[^\p{L}\p{N}_]/gu, "").toLowerCase()}`;
   const providedHashtags = (Array.isArray(customHashtags) ? customHashtags : [])
     .map(normalizeTag)
     .filter((h) => h.length > 3 && !GENERIC_HASHTAGS.test(h));

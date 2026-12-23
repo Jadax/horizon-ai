@@ -153,7 +153,7 @@ async function platformAlreadyPublished(jobId, platform) {
 
 export async function uploadScheduled({ videoUrl, title, description, tags, commentCta, jobId, targetChannel, niche, publishPackage }) {
   const { data: nicheRow } = niche
-    ? await supabase.from("niche_configurations").select("editing_style_preset").eq("niche_name", niche).single()
+    ? await supabase.from("niche_configurations").select("editing_style_preset, language").eq("niche_name", niche).single()
     : { data: null };
   // Default to immediate public publish (config.publishImmediately). The old
   // behavior staged every upload as private with a publishAt slot 1-24h out —
@@ -231,7 +231,7 @@ export async function uploadScheduled({ videoUrl, title, description, tags, comm
       // them the upload would ship with a bare "#Shorts". Guarded so a niche
       // that already writes its own hashtags (Leo) isn't double-hashtagged.
       const pkgHashtags = (publishPackage?.metadata?.hashtags || []).slice(0, 5).join(" ");
-      const alreadyHasHashtags = /#[a-z0-9_]/i.test(String(description || "") + "\n" + String(finalDescription || ""));
+      const alreadyHasHashtags = /#[\p{L}\p{N}_]/u.test(String(description || "") + "\n" + String(finalDescription || ""));
       const nicheHashtagBlock = pkgHashtags ? `\n\n${pkgHashtags}` : "";
       const { data } = await withRetry(
         () => yt.videos.insert({
@@ -308,6 +308,7 @@ export async function uploadScheduled({ videoUrl, title, description, tags, comm
         description: finalDescription,
         hashtags: publishPackage?.metadata?.hashtags || [],
         jobId,
+        language: nicheRow?.language || "en",
       });
       publishedTo.push({ platform: 'youtube', videoId: data.id, status: 'scheduled' });
       // Multi-channel fan-out: (pipeline_log_id, platform) is the upsert key,

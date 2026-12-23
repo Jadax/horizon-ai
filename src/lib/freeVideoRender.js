@@ -13,6 +13,10 @@ import { execFileAsync, buildSrt, uploadRenderArtifact } from './utils.js';
 const FONT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../assets/fonts");
 const CAPTION_FONT = "Poppins ExtraBold";
 const HOOK_FONT = "Anton";
+// Devanagari display font (OFL) for Hindi captions/hooks; Poppins/Anton lack
+// Devanagari glyphs so Hindi frames would render tofu boxes without this.
+const HINDI_FONT = "Mukta ExtraBold";
+const hasDevanagari = (text) => /[\u0900-\u097F]/.test(String(text || ""));
 
 function toAssTimestamp(seconds) {
   const s = Math.max(0, seconds);
@@ -109,11 +113,23 @@ function buildAssSubtitles(captions, overlays = [], style = {}) {
     return `&H00${b.toString(16).padStart(2, "0")}${g.toString(16).padStart(2, "0")}${r.toString(16).padStart(2, "0")}`.toUpperCase();
   };
   const primary = CAPTION_COLORS[style.color] || toAssColor(style.color) || CAPTION_COLORS.white;
+  // Any Devanagari text (Hindi niche) switches captions + hook to the bundled
+  // Mukta ExtraBold font so the script renders correctly.
+  const isHindi = style.language === "hi"
+    || hasDevanagari((captions || []).map((c) => c.text).join(" "))
+    || hasDevanagari((overlays || []).map((o) => o.text).join(" "));
+  const captionFont = isHindi ? HINDI_FONT : CAPTION_FONT;
+  const hookFont = isHindi ? HINDI_FONT : HOOK_FONT;
+  // Positive letter-spacing breaks Devanagari shaping in libass (dotted
+  // circles between glyphs), so zero it out for Hindi overlays/CTA.
+  const hookSpacing = isHindi ? 0 : 2;
+  const ctaSpacing = isHindi ? 0 : 1;
   // Caption size follows the Blitzcut spec (1080x1920): standard/educational
   // 60-75px, hype 75-95px, hard max 100px, minimum readable 48px. The old
   // flat default of 100 sat at the hard max for EVERY niche — per-niche
   // values are set by agent4; this only enforces the spec's bounds.
-  const fontsize = Math.min(100, Math.max(48, Number(style.fontsize) || 72));
+  const fontsize = Math.min(100, Math.max(48, Number(style.fontsize) || (isHindi ? 62 : 72)));
+  const hookSize = isHindi ? 94 : 124;
   // Vertical safe-zone (stolen from browser-use/video-use render.py:41-56):
   // TikTok/IG Reels/Shorts UIs cover the bottom ~25-30% of a 1080x1920
   // frame, so captions must sit at least ~25% up. MarginV 500 ≈ 26% from the
@@ -151,9 +167,11 @@ function buildAssSubtitles(captions, overlays = [], style = {}) {
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, MarginV, Spacing',
-    `Style: Default,${CAPTION_FONT},${fontsize},${primary},&H00000000,${backColour},${bold},${borderStyle},${outline},${shadow},2,500,${spacing}`,
+    `Style: Default,${captionFont},${fontsize},${primary},&H00000000,${backColour},${bold},${borderStyle},${outline},${shadow},2,500,${spacing}`,
     // Hook: bold, big, warm golden, center-top, thick outline — scroll-stopping
-    `Style: Hook,${HOOK_FONT},124,&H0000CCFF,&H00000000,&H80000000,0,1,6,4,8,280,2`,
+    `Style: Hook,${hookFont},${hookSize},&H0000CCFF,&H00000000,&H80000000,0,1,6,4,8,280,${hookSpacing}`,
+    // Small top follow-reminder shown only during the final 2s (sub conversion).
+    `Style: FollowCta,${captionFont},${isHindi ? 28 : 26},&H00FFFFFF,&H00000000,&H80000000,1,1,3,1,8,54,${ctaSpacing}`,
     // SFX pop-in styles — bright colorful cat sounds
     'Style: SFX_pink,Arial,72,&H00FF69B4,&H00000000,&H80000000,1,1,4,2,5,200,1',
     'Style: SFX_cyan,Arial,72,&H00FFFF00,&H00000000,&H80000000,1,1,4,2,5,200,1',
@@ -485,8 +503,8 @@ async function renderWithFFmpeg(payload, jobId) {
     // rendered frame with apostrophes/colons/commas in the text.
     if ((payload.captions && payload.captions.length) || (payload.overlays && payload.overlays.length)) {
       assFile = path.join(tmpDir, `horizon-captions-${randomUUID()}.ass`);
-      // Pass color_preset through to buildAssSubtitles for niche-specific overlay styles
-      const styleWithPreset = { ...payload.captionStyle, color_preset: payload.color_preset };
+      // Pass color_preset + language through to buildAssSubtitles for niche-specific overlay styles / fonts
+      const styleWithPreset = { ...payload.captionStyle, color_preset: payload.color_preset, language: payload.language || payload.captionStyle?.language || "en" };
       await writeFile(assFile, buildAssSubtitles(payload.captions || [], payload.overlays || [], styleWithPreset));
       const assPath = assFile.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, '\u2019');
       const fontsPath = FONT_DIR.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, '\u2019');
@@ -593,12 +611,17 @@ async function renderWithFFmpeg(payload, jobId) {
         console.error(`[FFmpeg] Cover extraction at ${timeSec}s failed (non-fatal, skipping this variant):`, err.message);
       }
     }
+    // Language/niche folder organization in storage: assets live under
+    // <type>/<language>/<niche-slug>/<jobId>... so videos sort cleanly later
+    // (e.g. videos/hi/explained-hindi/<id>.mp4 vs videos/en/explained/...).
+    const prefix = String(payload.storagePrefix || "").replace(/^\/+|\/+$/g, "");
+    const under = (folder) => (prefix ? `${folder}/${prefix}` : folder);
     const [url, subtitleUrl, ...coverResults] = await Promise.all([
-      uploadRenderArtifact(`videos/${jobId}.mp4`, video, 'video/mp4'),
-      uploadRenderArtifact(`subtitles/${jobId}.srt`, subtitleBody, 'application/x-subrip'),
+      uploadRenderArtifact(`${under('videos')}/${jobId}.mp4`, video, 'video/mp4'),
+      uploadRenderArtifact(`${under('subtitles')}/${jobId}.srt`, subtitleBody, 'application/x-subrip'),
       ...thumbnailFiles.map(async (file, index) => {
         try {
-          return await uploadRenderArtifact(`covers/${jobId}-${index + 1}.png`, await fsp.readFile(file), 'image/png');
+          return await uploadRenderArtifact(`${under('covers')}/${jobId}-${index + 1}.png`, await fsp.readFile(file), 'image/png');
         } catch (err) {
           console.error(`[FFmpeg] Cover upload for variant ${index + 1} failed (non-fatal):`, err.message);
           return null;

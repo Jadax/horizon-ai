@@ -50,9 +50,18 @@ export function buildSrt(captions) {
 
 /** Upload a buffer/file to Supabase "renders" storage and return public URL. */
 export async function uploadRenderArtifact(storagePath, body, contentType) {
-  const { error } = await supabase.storage.from("renders").upload(storagePath, body, { contentType, upsert: true });
-  if (error) throw new Error(`Render upload failed: ${error.message}`);
-  return supabase.storage.from("renders").getPublicUrl(storagePath).data.publicUrl;
+  let lastError = null;
+  // Storage occasionally returns transient 5xx/520 on large video uploads;
+  // retry with backoff instead of failing an already-rendered video.
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const { error } = await supabase.storage.from("renders").upload(storagePath, body, { contentType, upsert: true });
+    if (!error) return supabase.storage.from("renders").getPublicUrl(storagePath).data.publicUrl;
+    lastError = error;
+    const retryable = /5\d\d|timeout|fetch failed|ECONN|network/i.test(`${error.statusCode || ""} ${error.message || ""}`);
+    if (!retryable || attempt === 3) break;
+    await new Promise((r) => setTimeout(r, 1500 * attempt));
+  }
+  throw new Error(`Render upload failed: ${lastError?.message || "unknown error"}`);
 }
 
 /** Banned AI-pattern words — import this, don't hardcode a copy. */

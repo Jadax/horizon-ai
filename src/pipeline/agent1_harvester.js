@@ -112,7 +112,7 @@ export async function harvestAllCandidates(niche, jobId = null) {
             ...(niche.footage_keywords || []),
         ].filter((s) => typeof s === "string" && s.trim()).slice(0, 4);
         if (suggestSeeds.length) {
-            const suggestions = await fetchYouTubeSuggest(suggestSeeds, 5);
+            const suggestions = await fetchYouTubeSuggest(suggestSeeds, 5, niche.language === "hi" ? "hi" : "en");
             candidates.push(...tag(suggestions, "YouTube Suggest"));
             await log(`YouTube Suggest: ${suggestions.length} search-intent candidates`);
         }
@@ -388,7 +388,7 @@ export async function resolveLoreContext(niche, title, jobId) {
         ? (niche.editing_style_preset.trendSources.includes("wikipedia") ? niche.lore_wiki_apis || [] : [])
         : niche.lore_wiki_apis || [];
     const topicTokens = new Set(
-        String(title || "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 3 && !STOPWORDS.has(w))
+        String(title || "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 3 && !STOPWORDS.has(w))
     );
     for (const apiRoot of wikiApis) {
         const wikiResults = await searchWiki(apiRoot, title.split(" ").slice(0, 6).join(" ")).catch(() => []);
@@ -398,7 +398,7 @@ export async function resolveLoreContext(niche, title, jobId) {
         // use a result whose title/snippet shares a real topic keyword.
         const relevant = (wikiResults || []).filter((r) => {
             const wikiTitle = String(r.title || "").toLowerCase();
-            const titleWords = wikiTitle.split(/[^a-z0-9]+/).filter((w) => w.length > 3);
+            const titleWords = wikiTitle.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2);
             const titleHits = titleWords.filter((w) => topicTokens.has(w)).length;
             // Require real title-level relevance — snippet hits matched generic
             // words like "instinct"/"love" and injected unrelated articles

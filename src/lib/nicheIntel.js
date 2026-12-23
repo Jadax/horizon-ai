@@ -24,7 +24,7 @@ function parseIsoDuration(iso) {
 }
 
 function extractHashtags(text) {
-  return [...new Set((String(text || "").match(/#[A-Za-z0-9_]{3,30}/g) || []).map((h) => h.toLowerCase()))].slice(0, 8);
+  return [...new Set((String(text || "").match(/#[\p{L}\p{N}_]{3,30}/gu) || []).map((h) => h.toLowerCase()))].slice(0, 8);
 }
 
 async function buildIntel(niche) {
@@ -49,7 +49,7 @@ async function buildIntel(niche) {
         publishedAfter,
         maxResults: 8,
         regionCode: niche.trend_region || "US",
-        relevanceLanguage: "en",
+        relevanceLanguage: niche.language === "hi" ? "hi" : "en",
         safeSearch: "moderate",
       });
       for (const item of res.data.items || []) {

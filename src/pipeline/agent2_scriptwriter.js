@@ -213,6 +213,7 @@ that actually plays. Work through these steps:
    #shorts / #viral / #fyp / #trending.
 
 ## VISUAL PLAN RULES
+IMPORTANT: every visual_plan "query" must be plain ENGLISH stock-footage search terms (Pexels/Pixabay index English), even when the script/title are in Hindi or another language; the "line" stays in the script's language (exact phrase).
 Create 6-12 entries in narration order. The first TWO entries must be two distinct, visually striking scenes covering the opening sentence(s) — the edit cuts to the second scene within the first ~3 seconds so something visible changes immediately (viral Shorts median ~2 cuts in the first 7 seconds). Each query must describe a visible
 action, object, place, or emotion from its exact line. Never use filler
 terms such as "aesthetic", "cinematic", "calm", or an unrelated generic
@@ -274,7 +275,10 @@ export async function writeScript(niche, topic, loreContext, jobId) {
   // duration once word timing was fixed). Keep `wpm` for prompt tone, size
   // the script from the real speaking rate so cuts land in the 30-45s Shorts
   // sweet spot instead of 16-second clips or 70-second drags.
-  const TTS_WORDS_PER_SECOND = 2.8;
+  // Edge neural TTS (used by the Hindi niche) speaks slower (~2.0 wps) than
+  // Gemini TTS (~2.8 wps); calibrate word counts per engine so Hindi lands in
+  // the same 30-45s Shorts window instead of running past 60 seconds.
+  const TTS_WORDS_PER_SECOND = niche.editing_style_preset?.ttsEngine === "edge" ? 2.0 : 2.8;
   const wordsMin = Math.round(minSeconds * TTS_WORDS_PER_SECOND);
   const wordsMax = Math.round(maxSeconds * TTS_WORDS_PER_SECOND);
   const loopMode = maxSeconds <= 70;
@@ -303,7 +307,9 @@ export async function writeScript(niche, topic, loreContext, jobId) {
       ? `BRAND VOICE (must sound like THIS channel, not a generic explainer — match its vocabulary, humor, and cadence while staying clear and factual): ${niche.editing_style_preset.voiceBrief}`
       : null,
     niche.editing_style_preset?.highRpmFocus
-      ? `HIGH-RPM + LARGE-MARKET LENS: this channel is monetized by high-value advertisers (personal finance/money psychology, AI & software tools, business/productivity, health science, education/careers) and targets English-speaking audiences in the US/UK/CA/AU plus India and Southeast Asia. When truthful to the source, steer the angle toward the money / career / health / tech / everyday-decision implication (the viewer's wallet, body, work or phone). Write clean global English that travels across those markets: avoid US-only slang, local references or in-jokes unless the topic requires them, and avoid medical-cure or guaranteed-income claims.`
+      ? (language === "hi"
+        ? `HIGH-RPM + LARGE-MARKET LENS: aim at Indian viewers with money/career/health/tech/education stakes (personal finance & UPI/SIP, AI tools, jobs, health, everyday decisions). Keep the Hindi natural and conversational in Devanagari, using common English loanwords only where Indians actually say them (AI, SIP, UPI, EMI, app). Make it useful to a viewer in Delhi, Mumbai, Lucknow or Patna; no medical-cure or guaranteed-income claims.`
+        : `HIGH-RPM + LARGE-MARKET LENS: this channel is monetized by high-value advertisers (personal finance/money psychology, AI & software tools, business/productivity, health science, education/careers) and targets English-speaking audiences in the US/UK/CA/AU plus India and Southeast Asia. When truthful to the source, steer the angle toward the money / career / health / tech / everyday-decision implication (the viewer's wallet, body, work or phone). Write clean global English that travels across those markets: avoid US-only slang, local references or in-jokes unless the topic requires them, and avoid medical-cure or guaranteed-income claims.`)
       : null,
     `TARGET_WORDS_MIN: ${wordsMin}`,
     `TARGET_WORDS_MAX: ${wordsMax}`,
@@ -471,7 +477,7 @@ export async function writeScript(niche, topic, loreContext, jobId) {
   out.hook_text = String(out.hook_text || "").replace(/[#*_]/g, "").replace(/\s+/g, " ").trim().slice(0, 48);
   if (Array.isArray(out.hashtags)) {
     out.hashtags = [...new Set(out.hashtags
-      .map((h) => `#${String(h).replace(/^#+/, "").replace(/[^a-z0-9_]/gi, "").toLowerCase()}`)
+      .map((h) => `#${String(h).replace(/^#+/, "").replace(/[^\p{L}\p{N}_]/gu, "").toLowerCase()}`)
       .filter((h) => h.length > 3 && !["#shorts", "#viral", "#fyp", "#trending", "#explore"].includes(h)))]
       .slice(0, 5);
   } else {
@@ -479,7 +485,7 @@ export async function writeScript(niche, topic, loreContext, jobId) {
   }
   if (!out.hashtags.length) {
     out.hashtags = [...new Set((out.tags || [])
-      .map((t) => `#${String(t).replace(/[^a-z0-9]/gi, "").toLowerCase()}`)
+      .map((t) => `#${String(t).replace(/[^\p{L}\p{N}]/gu, "").toLowerCase()}`)
       .filter((h) => h.length > 5 && !["#shorts", "#viral", "#fyp", "#trending"].includes(h)))]
       .slice(0, 3);
   }
@@ -616,7 +622,9 @@ export async function calculateTrims(script, clips, stylePreset, jobId, words = 
   const authoritativeEnd = Number(duration) || words.at(-1)?.end;
   if (!authoritativeEnd || !words.length) throw new Error("Trim calculation requires authoritative TTS word timestamps");
 
-  const norm = (w) => String(w || "").toLowerCase().replace(/[^a-z0-9']/g, "");
+  // Unicode-aware normalizer (Devanagari/Hindi words must survive for beat
+  // timing — the old ASCII regex turned every Hindi word into "").
+  const norm = (w) => String(w || "").toLowerCase().replace(/[^\p{L}\p{N}']/gu, "");
   const wordTokens = words.map((w) => norm(w.word));
   const scriptTokens = String(script || "").split(/\s+/).map(norm).filter(Boolean);
 

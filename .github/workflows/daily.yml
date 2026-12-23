@@ -57,7 +57,7 @@ jobs:
           AUTOPILOT: "true"
           PUBLISH_IMMEDIATELY: "true"
           PUBLISH_PLATFORMS: youtube
-          VIDEOS_PER_RUN: "1"
+          VIDEOS_PER_RUN: "6"
           CONTENT_QUALITY_THRESHOLD: "78"
           SUBTITLE_SYNC_PRECISION_MS: "50"
           AUTO_ENGAGE: "true"

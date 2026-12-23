@@ -121,7 +121,7 @@ export async function synthesizeVoiceover(script, voiceId, jobId, expectedMaxSec
                 }
             }
             if (!mapped.length) {
-                const weights = textWords.map((w) => Math.max(2, String(w).replace(/[^a-z0-9]/gi, "").length + 1));
+                const weights = textWords.map((w) => Math.max(2, String(w).replace(/[^\p{L}\p{N}]/gu, "").length + 1));
                 const total = weights.reduce((s, n) => s + n, 0) || 1;
                 let cursor = 0;
                 mapped = textWords.map((w, i) => {
@@ -169,7 +169,7 @@ export async function synthesizeVoiceover(script, voiceId, jobId, expectedMaxSec
                     // changing the global TTS_ENGINE default. noFallback keeps
                     // a transient error from silently mixing a robotic gTTS
                     // chunk into a Gemini-voiced script.
-                    let part = await synthesizeSpeech(chunk, voiceId, { speed: 1.0, lang, engine: options.engine, noFallback: true });
+                    let part = await synthesizeSpeech(chunk, voiceId, { speed: 1.0, lang, engine: options.engine, edgeVoice: options.edgeVoice, noFallback: true });
                     part = await removeSilence(part);
                     const partDur = (await probeAudioDuration(part)) || (chunk.split(/\s+/).length / 1.7);
                     let rawWords = null;
@@ -189,7 +189,8 @@ export async function synthesizeVoiceover(script, voiceId, jobId, expectedMaxSec
         if (!words.length) throw new Error("TTS produced no word timestamps");
         const duration = words[words.length - 1].end;
 
-        const path = `voiceovers/${jobId}.mp3`;
+        const voPrefix = String(options.storagePrefix || "").replace(/^\/+|\/+$/g, "");
+        const path = `voiceovers/${voPrefix ? `${voPrefix}/` : ""}${jobId}.mp3`;
         const { error } = await supabase.storage
             .from("renders")
             .upload(path, audioBuffer, { contentType: "audio/mpeg", upsert: true });
