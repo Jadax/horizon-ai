@@ -111,9 +111,9 @@ export async function harvestAllCandidates(niche, jobId = null) {
             ...(Array.isArray(niche.editing_style_preset?.suggestSeeds) ? niche.editing_style_preset.suggestSeeds : []),
             ...(niche.target_sources || []).filter((s) => s.startsWith("r/")).map((s) => s.replace(/^r\//, "")),
             ...(niche.footage_keywords || []),
-        ].filter((s) => typeof s === "string" && s.trim()).slice(0, 4);
+        ].filter((s) => typeof s === "string" && s.trim()).slice(0, 6);
         if (suggestSeeds.length) {
-            const suggestions = await fetchYouTubeSuggest(suggestSeeds, 5, niche.language === "hi" ? "hi" : "en");
+            const suggestions = await fetchYouTubeSuggest(suggestSeeds, 4, niche.language === "hi" ? "hi" : "en");
             candidates.push(...tag(suggestions, "YouTube Suggest"));
             await log(`YouTube Suggest: ${suggestions.length} search-intent candidates`);
         }
@@ -289,6 +289,7 @@ export async function rerankCandidates(candidates, niche, jobId, intel = null) {
 - rpm_potential: advertiser value + purchase-intent audience: personal finance/money/investing, AI & software tools, business/startups/productivity, health/longevity, education/careers score 8-10; generic science trivia or entertainment-only topics score 3-5. High value only if the angle is genuinely useful to that audience.
 Do not reward tragedy, outrage, or celebrity alone without a specific story. Do not pick medical-claim or financial-guarantee topics that would fail compliance.
 If current_niche_intel is supplied, use it as a tiebreaker: favor candidates whose underlying question/angle matches a proven over-performing lane or hook angle RIGHT NOW, without sacrificing evergreen value, factual grounding, or visualability.
+LONG-TERM MONETIZATION RULE: pick ideas that stay relevant for years (not news pegs, not celebrity/PR items, not generic market predictions). Reject boring/bland press-release or textbook topics. Prefer a surprising concrete object/mechanism, price mechanic, or body/tech quirk that maps to premium advertisers (personal finance/credit/insurance, AI & software tools, consumer tech, health/longevity, careers/productivity). If content_pillars is supplied, prefer candidates that can be framed as one of those pillars; a fresh news item is only acceptable when the underlying pillar question is evergreen.
 If learned_topic_lanes is supplied, it lists this niche's own historical success rates by transferable topic trait (topic_trait) — treat it as a soft tiebreaker, never as a reason to pick a weak/unshowable story.
 Also classify each candidate with 1-2 topic_traits from this exact list (prefer the trait that describes the WINNING ANGLE the video would take): ${TOPIC_TRAIT_GUIDE}.
 Concrete object/mechanism stories (object_curiosity) and price mechanics (price_mechanic) are usually stronger than abstract macro_finance or generic news; use the list honestly.
@@ -301,6 +302,7 @@ Return JSON only: {"scores":[{"index":0,"mass_curiosity":5,"explainability":5,"e
                         explainer_channel: explainer,
                         current_niche_intel: intel?.digest ? String(intel.digest).slice(0, 1200) : null,
                         learned_topic_lanes: learnedLaneHint,
+                        content_pillars: Array.isArray(niche.editing_style_preset?.contentPillars) ? niche.editing_style_preset.contentPillars : null,
                         candidates: pool.map((candidate, index) => ({
                             index,
                             title: String(candidate.title || "").slice(0, 160),
