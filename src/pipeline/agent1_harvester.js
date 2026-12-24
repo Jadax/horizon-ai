@@ -20,6 +20,7 @@ import { rankCandidates, recalibrateWeights, persistTrendSnapshot } from "../lib
 import { llmJson, llmVision } from "../lib/llm.js";
 import { topicKey } from "../lib/utils.js";
 import { getNicheIntel } from "../lib/nicheIntel.js";
+import { getTopicTraitWeights, traitAdjustment, TOPIC_TRAIT_GUIDE, TOPIC_TRAITS } from "../lib/strategyMemory.js";
 
 export async function harvestAllCandidates(niche, jobId = null) {
     const log = (msg, level) => (jobId ? logEvent("Agent 1", msg, { jobId, level }) : logEvent("Agent 1", msg, { level }));
@@ -258,9 +259,14 @@ async function recentTopicKeys(nicheName, days = 14, limit = 30) {
  *   - within each band, order is by blended score — explainer niches weigh
  *     curiosity higher, everything else weighs production readiness higher
  */
-async function rerankCandidates(candidates, niche, jobId, intel = null) {
+export async function rerankCandidates(candidates, niche, jobId, intel = null) {
     const pool = candidates.slice(0, 18);
     const explainer = !!niche.editing_style_preset?.explainerMode;
+    const traitWeights = await getTopicTraitWeights(niche.niche_name).catch(() => new Map());
+    const learnedLaneHint = traitWeights.size
+      ? [...traitWeights.entries()].sort((a, b) => b[1].mean - a[1].mean)
+          .map(([k, w]) => `${k}=${Math.round(w.mean * 100)}% (n=${w.samples})`).join(", ")
+      : null;
     try {
         const res = await llmJson({
             tier: "fast",
@@ -283,7 +289,10 @@ async function rerankCandidates(candidates, niche, jobId, intel = null) {
 - rpm_potential: advertiser value + purchase-intent audience: personal finance/money/investing, AI & software tools, business/startups/productivity, health/longevity, education/careers score 8-10; generic science trivia or entertainment-only topics score 3-5. High value only if the angle is genuinely useful to that audience.
 Do not reward tragedy, outrage, or celebrity alone without a specific story. Do not pick medical-claim or financial-guarantee topics that would fail compliance.
 If current_niche_intel is supplied, use it as a tiebreaker: favor candidates whose underlying question/angle matches a proven over-performing lane or hook angle RIGHT NOW, without sacrificing evergreen value, factual grounding, or visualability.
-Return JSON only: {"scores":[{"index":0,"mass_curiosity":5,"explainability":5,"evergreen":5,"audience_pull":5,"factual_grounding":5,"visualability":5,"novelty":5,"rpm_potential":5}]}` ,
+If learned_topic_lanes is supplied, it lists this niche's own historical success rates by transferable topic trait (topic_trait) — treat it as a soft tiebreaker, never as a reason to pick a weak/unshowable story.
+Also classify each candidate with 1-2 topic_traits from this exact list (prefer the trait that describes the WINNING ANGLE the video would take): ${TOPIC_TRAIT_GUIDE}.
+Concrete object/mechanism stories (object_curiosity) and price mechanics (price_mechanic) are usually stronger than abstract macro_finance or generic news; use the list honestly.
+Return JSON only: {"scores":[{"index":0,"mass_curiosity":5,"explainability":5,"evergreen":5,"audience_pull":5,"factual_grounding":5,"visualability":5,"novelty":5,"rpm_potential":5,"topic_traits":["object_curiosity","price_mechanic"]}]}` ,
                 },
                 {
                     role: "user",
@@ -291,6 +300,7 @@ Return JSON only: {"scores":[{"index":0,"mass_curiosity":5,"explainability":5,"e
                         niche: niche.niche_name,
                         explainer_channel: explainer,
                         current_niche_intel: intel?.digest ? String(intel.digest).slice(0, 1200) : null,
+                        learned_topic_lanes: learnedLaneHint,
                         candidates: pool.map((candidate, index) => ({
                             index,
                             title: String(candidate.title || "").slice(0, 160),
@@ -317,8 +327,16 @@ Return JSON only: {"scores":[{"index":0,"mass_curiosity":5,"explainability":5,"e
             // High-RPM advertiser-value lens adds 15% weight for monetizable
             // verticals (finance/AI/software/business/health/education) on top
             // of curiosity and production readiness.
-            const blend = (curiosity / 30) * (explainer ? 0.45 : 0.25) + (production / 40) * (explainer ? 0.30 : 0.55) + (rpmPotential / 10) * (explainer ? 0.25 : 0.20);
-            return { ...candidate, _curiosityScore: curiosity, _productionScore: production, _rpmPotential: rpmPotential, _productionEligible: eligible, _blendScore: blend };
+            const baseBlend = (curiosity / 30) * (explainer ? 0.45 : 0.25) + (production / 40) * (explainer ? 0.30 : 0.55) + (rpmPotential / 10) * (explainer ? 0.25 : 0.20);
+            // Learned topic-trait adjustment (from bayesian_posteriors written
+            // by closedLoopLearner): nudges toward lanes that actually work on
+            // THIS niche/channel, capped so it can never override quality gates.
+            const traits = Array.isArray(score.topic_traits)
+                ? score.topic_traits.filter((t) => TOPIC_TRAITS.includes(t)).slice(0, 2)
+                : [];
+            const traitAdj = traitAdjustment(traits, traitWeights);
+            const blend = baseBlend + traitAdj;
+            return { ...candidate, _curiosityScore: curiosity, _productionScore: production, _rpmPotential: rpmPotential, _topicTraits: traits, _traitAdj: traitAdj, _productionEligible: eligible, _blendScore: blend };
         });
         scored.sort((a, b) => Number(b._productionEligible) - Number(a._productionEligible) || b._blendScore - a._blendScore);
         const eligibleCount = scored.filter((c) => c._productionEligible).length;

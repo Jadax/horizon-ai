@@ -12,6 +12,7 @@ import { HOOK_TEMPLATES, NICHE_VIRAL_PATTERNS, WPM_BY_NICHE } from "../lib/viral
 import { BANNED_WORDS } from "../lib/utils.js";
 import { getCreativeFeedback, getVariationBrief } from "../lib/creativeFeedback.js";
 import { getNicheIntel } from "../lib/nicheIntel.js";
+import { getStrategyHints } from "../lib/strategyMemory.js";
 
 const TITLE_PATTERNS = ["curiosity_gap", "number_stakes", "contrarian_reframe", "direct_consequence", "insider_callout", "formula_curiosity", "formula_negative_assertion", "formula_case_study", "formula_niche_hack", "formula_threat"];
 
@@ -286,6 +287,7 @@ export async function writeScript(niche, topic, loreContext, jobId) {
   const creativeFeedback = await getCreativeFeedback(niche.niche_name).catch(() => null);
   const variationBrief = await getVariationBrief(niche.niche_name).catch(() => null);
   const nicheIntel = await getNicheIntel(niche).catch(() => null);
+  const strategyHints = await getStrategyHints(niche.niche_name).catch(() => null);
 
   // Niche-key aliasing: NICHE_VIRAL_PATTERNS keys are Pet/Finance/Gaming/
   // Technology and HOOK_TEMPLATES keys are pet/finance/tech/gaming/news —
@@ -352,6 +354,10 @@ export async function writeScript(niche, topic, loreContext, jobId) {
     topic.selftext ? `THREAD CONTEXT: ${topic.selftext}` : null,
     loreContext ? `LORE GROUNDING (paraphrase only): ${JSON.stringify(loreContext)}` : null,
     titlePatternHint,
+    strategyHints,
+    Array.isArray(topic._topicTraits) && topic._topicTraits.length
+      ? `TOPIC TRAITS (winning-angle shape): ${topic._topicTraits.join(", ")}`
+      : null,
     creativeFeedback,
     variationBrief,
     nicheIntel?.digest

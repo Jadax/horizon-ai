@@ -115,6 +115,7 @@ async function runPipelineForNicheBody(niche) {
         ...applyNicheDefaults(niche.editing_style_preset || {}, niche.niche_name || ""),
         language: languageCode,
         storagePrefix: `${languageCode}/${nicheSlug}`,
+        topicTraits: Array.isArray(topicQueue[i]._topicTraits) ? topicQueue[i]._topicTraits : [],
         wordClipMode: decision.word_clip_mode,
         // Loop-mode matches agent2's rule (maxSeconds <= 70 → loop ending):
         // enables the visual soft-loop outro (tail echoes the frame-1 hook).
