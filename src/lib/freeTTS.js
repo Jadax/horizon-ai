@@ -224,14 +224,65 @@ async function synthesizePiper(text, voiceId, options) {
  * package (no API key, 400+ voices incl. en-IN / en-SG / hi-IN). Used as the
  * quality fallback before robotic gTTS; also selectable via TTS_ENGINE=edge.
  */
-async function synthesizeEdgeTTS(text, voiceId, options) {
-  const tmpText = path.join(tmpdir(), `horizon-edge-in-${randomUUID()}.txt`);
-  const tmpOut = path.join(tmpdir(), `horizon-edge-${randomUUID()}.mp3`);
-  const voice = /^[a-z]{2}-[A-Z]{2}-/.test(String(voiceId || ''))
+export function resolveEdgeVoice(voiceId, options = {}) {
+  return /^[a-z]{2}-[A-Z]{2}-/.test(String(voiceId || ''))
     ? String(voiceId)
     : /^[a-z]{2}-[A-Z]{2}-/.test(String(options.edgeVoice || ''))
       ? String(options.edgeVoice)
       : config.edgeVoice || 'en-IN-PrabhatNeural';
+}
+
+const EDGE_TIMINGS_SCRIPT = [
+  "import asyncio, json, sys",
+  "import edge_tts",
+  "async def main():",
+  "    text, voice, rate, out_mp3, out_json = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]",
+  "    with open(text, encoding='utf-8') as f:",
+  "        body = f.read().strip()",
+  "    comm = edge_tts.Communicate(body, voice, rate=rate, boundary='WordBoundary')",
+  "    words = []",
+  "    with open(out_mp3, 'wb') as f:",
+  "        async for chunk in comm.stream():",
+  "            if chunk['type'] == 'audio':",
+  "                f.write(chunk['data'])",
+  "            elif chunk['type'] == 'WordBoundary':",
+  "                words.append({'word': chunk['text'], 'start': chunk['offset'] / 1e7, 'end': (chunk['offset'] + chunk['duration']) / 1e7})",
+  "    with open(out_json, 'w', encoding='utf-8') as f:",
+  "        json.dump(words, f, ensure_ascii=False)",
+  "asyncio.run(main())",
+].join("\n");
+
+/**
+ * Edge neural TTS with real WordBoundary timestamps straight from the service
+ * (no Whisper/Gemini alignment pass needed). Used for the edge-engine niches
+ * (Hindi) and the edge fallback so captions stay tight without extra API calls.
+ */
+export async function synthesizeEdgeWithTimings(text, voiceId, options = {}) {
+  const tmpText = path.join(tmpdir(), `horizon-edge-in-${randomUUID()}.txt`);
+  const tmpOut = path.join(tmpdir(), `horizon-edge-${randomUUID()}.mp3`);
+  const tmpJson = path.join(tmpdir(), `horizon-edge-${randomUUID()}.json`);
+  const voice = resolveEdgeVoice(voiceId, options);
+  const rate = options.rate || '+0%';
+  await writeFile(tmpText, String(text || ''), 'utf8');
+  try {
+    const pythonBin = await resolvePythonBin();
+    await execFileAsync(pythonBin, ['-c', EDGE_TIMINGS_SCRIPT, tmpText, voice, rate, tmpOut, tmpJson], { timeout: 90000 });
+    const audio = await readFile(tmpOut);
+    if (audio.length < 1000) throw new Error('edge-tts returned empty audio');
+    let words = [];
+    try { words = JSON.parse(await readFile(tmpJson, 'utf8')); } catch { words = []; }
+    return { audio, words: Array.isArray(words) ? words : [] };
+  } finally {
+    await unlink(tmpText).catch(() => {});
+    await unlink(tmpOut).catch(() => {});
+    await unlink(tmpJson).catch(() => {});
+  }
+}
+
+async function synthesizeEdgeTTS(text, voiceId, options = {}) {
+  const tmpText = path.join(tmpdir(), `horizon-edge-in-${randomUUID()}.txt`);
+  const tmpOut = path.join(tmpdir(), `horizon-edge-${randomUUID()}.mp3`);
+  const voice = resolveEdgeVoice(voiceId, options);
   const rate = options.rate || '+0%';
   await writeFile(tmpText, String(text || ''), 'utf8');
   try {

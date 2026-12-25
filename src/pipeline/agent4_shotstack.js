@@ -150,6 +150,7 @@ export async function buildEditPayload({ cuts, voiceoverUrl, words, duration, mu
     captionStyle: { ...(preset.caption || {}), fontsize: Number(preset.caption?.fontsize) || defaultFontsize },
     color_preset: preset.color_preset || "classic_white",
     language: preset.language || "en",
+    titlePattern: preset.titlePattern || "curiosity_gap",
     storagePrefix: preset.storagePrefix || "",
     // Opt-in 16:9 → 9:16 reframe (editing_style_preset.blurFill): blurred
     // background + fitted subject instead of center-crop, so wide stock/clip

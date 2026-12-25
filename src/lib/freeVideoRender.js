@@ -16,6 +16,9 @@ const HOOK_FONT = "Anton";
 // Devanagari display font (OFL) for Hindi captions/hooks; Poppins/Anton lack
 // Devanagari glyphs so Hindi frames would render tofu boxes without this.
 const HINDI_FONT = "Mukta ExtraBold";
+// Condensed display face for number/stakes hooks (fits longer stat hooks in
+// one line, classic high-CTR Shorts look).
+const HOOK_FONT_STAT = "Bebas Neue";
 const hasDevanagari = (text) => /[\u0900-\u097F]/.test(String(text || ""));
 
 function toAssTimestamp(seconds) {
@@ -119,7 +122,8 @@ function buildAssSubtitles(captions, overlays = [], style = {}) {
     || hasDevanagari((captions || []).map((c) => c.text).join(" "))
     || hasDevanagari((overlays || []).map((o) => o.text).join(" "));
   const captionFont = isHindi ? HINDI_FONT : CAPTION_FONT;
-  const hookFont = isHindi ? HINDI_FONT : HOOK_FONT;
+  const useStatHook = !isHindi && style.titlePattern === "number_stakes";
+  const hookFont = isHindi ? HINDI_FONT : (useStatHook ? HOOK_FONT_STAT : HOOK_FONT);
   // Positive letter-spacing breaks Devanagari shaping in libass (dotted
   // circles between glyphs), so zero it out for Hindi overlays/CTA.
   const hookSpacing = isHindi ? 0 : 2;
@@ -129,7 +133,7 @@ function buildAssSubtitles(captions, overlays = [], style = {}) {
   // flat default of 100 sat at the hard max for EVERY niche — per-niche
   // values are set by agent4; this only enforces the spec's bounds.
   const fontsize = Math.min(100, Math.max(48, Number(style.fontsize) || (isHindi ? 62 : 72)));
-  const hookSize = isHindi ? 94 : 124;
+  const hookSize = isHindi ? 94 : (useStatHook ? 132 : 124);
   // Vertical safe-zone (stolen from browser-use/video-use render.py:41-56):
   // TikTok/IG Reels/Shorts UIs cover the bottom ~25-30% of a 1080x1920
   // frame, so captions must sit at least ~25% up. MarginV 500 ≈ 26% from the
@@ -504,7 +508,7 @@ async function renderWithFFmpeg(payload, jobId) {
     if ((payload.captions && payload.captions.length) || (payload.overlays && payload.overlays.length)) {
       assFile = path.join(tmpDir, `horizon-captions-${randomUUID()}.ass`);
       // Pass color_preset + language through to buildAssSubtitles for niche-specific overlay styles / fonts
-      const styleWithPreset = { ...payload.captionStyle, color_preset: payload.color_preset, language: payload.language || payload.captionStyle?.language || "en" };
+      const styleWithPreset = { ...payload.captionStyle, color_preset: payload.color_preset, language: payload.language || payload.captionStyle?.language || "en", titlePattern: payload.titlePattern || "curiosity_gap" };
       await writeFile(assFile, buildAssSubtitles(payload.captions || [], payload.overlays || [], styleWithPreset));
       const assPath = assFile.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, '\u2019');
       const fontsPath = FONT_DIR.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, '\u2019');

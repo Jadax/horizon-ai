@@ -180,6 +180,7 @@ async function runPipelineForNicheBody(niche) {
     // yellow-highlighted in the captions (Submagic/OpusClip/Hormozi steal).
     preset.hookText = scriptOut.hook_text || null;
     preset.hookStyle = scriptOut.hook_style || "curiosity_gap";
+    preset.titlePattern = scriptOut.title_pattern || "curiosity_gap";
     preset.titleCandidates = scriptOut.title_candidates || [];
     preset.hashtags = scriptOut.hashtags || [];
     preset.caption = {

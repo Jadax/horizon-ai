@@ -276,10 +276,10 @@ export async function writeScript(niche, topic, loreContext, jobId) {
   // duration once word timing was fixed). Keep `wpm` for prompt tone, size
   // the script from the real speaking rate so cuts land in the 30-45s Shorts
   // sweet spot instead of 16-second clips or 70-second drags.
-  // Edge neural TTS (used by the Hindi niche) speaks slower (~2.0 wps) than
-  // Gemini TTS (~2.8 wps); calibrate word counts per engine so Hindi lands in
-  // the same 30-45s Shorts window instead of running past 60 seconds.
-  const TTS_WORDS_PER_SECOND = niche.editing_style_preset?.ttsEngine === "edge" ? 2.0 : 2.8;
+  // Edge neural TTS (used by the Hindi niche) measured ~2.6 wps on real
+  // Hindi output (was calibrated at 2.0 and produced short 21-29s videos);
+  // Gemini Charon runs ~2.8 wps. Keep Hindi in the same 30-42s window.
+  const TTS_WORDS_PER_SECOND = niche.editing_style_preset?.ttsEngine === "edge" ? 2.4 : 2.8;
   const wordsMin = Math.round(minSeconds * TTS_WORDS_PER_SECOND);
   const wordsMax = Math.round(maxSeconds * TTS_WORDS_PER_SECOND);
   const loopMode = maxSeconds <= 70;

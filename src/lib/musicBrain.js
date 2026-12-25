@@ -342,7 +342,7 @@ export async function syncMusicBrain() {
         genre: track.genre,
         bpm: track.bpm,
         instrumental: track.instrumental,
-        license: `${track.license} | attribution: ${track.attribution || safety.attribution || "none"} | content_id_safe: ${safety.safe}`,
+        license_note: `${track.license} | attribution: ${track.attribution || safety.attribution || "none"} | content_id_safe: ${safety.safe}`,
       };
       const { data: existing } = await supabase.from("music_library").select("id").eq("title", track.title).eq("energy_level", energy).maybeSingle();
       const { error } = existing

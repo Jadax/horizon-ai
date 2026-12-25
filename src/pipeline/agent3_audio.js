@@ -1,7 +1,7 @@
 import { config } from "../config.js";
 import { execFileAsync as sharedExec, parseFfmpegDuration } from "../lib/utils.js";
 import { supabase, logEvent } from "../supabase.js";
-import { synthesizeSpeech } from "../lib/freeTTS.js";
+import { synthesizeSpeech, synthesizeEdgeWithTimings } from "../lib/freeTTS.js";
 import { verifyContentIdSafety, pickCopyrightFreeMusic } from "../lib/musicBrain.js";
 import { transcribeWords } from "../lib/geminiTranscribe.js";
 import { readFile, writeFile, unlink } from "node:fs/promises";
@@ -98,7 +98,7 @@ async function removeSilence(audioBuffer) {
 
 export async function synthesizeVoiceover(script, voiceId, jobId, expectedMaxSeconds = 58, options = {}) {
     const lang = options.lang || "en";
-    await logEvent("Agent 3", `Synthesizing voiceover using free TTS (${config.ttsEngine})...`, { jobId });
+    await logEvent("Agent 3", `Synthesizing voiceover using free TTS (${options.engine || config.ttsEngine})...`, { jobId });
 
     try {
         // Build word timings that are guaranteed to match the REAL synthesized
@@ -147,10 +147,21 @@ export async function synthesizeVoiceover(script, voiceId, jobId, expectedMaxSec
                 // voices, en-IN/en-SG/hi-IN, no key) -> gTTS if Edge is unreachable.
                 const fallbackEngine = String(process.env.TTS_FALLBACK || config.ttsFallback || 'edge').toLowerCase();
                 await logEvent("Agent 3", `Falling back to ${fallbackEngine} for this run (primary Gemini TTS unavailable)`, { jobId, level: "warn" });
+                if (fallbackEngine !== 'gtts') {
+                    // Edge fallback: keep the real WordBoundary timestamps from
+                    // the service instead of proportional guessing.
+                    const edgeFallback = await synthesizeEdgeWithTimings(script, options.edgeVoice || voiceId, { edgeVoice: options.edgeVoice });
+                    const edgeDur = (await probeAudioDuration(edgeFallback.audio)) || (script.split(/\s+/).length / 2.6);
+                    audioBuffer = edgeFallback.audio;
+                    words = edgeFallback.words.length
+                        ? edgeFallback.words.map((w) => ({ word: w.word, start: Number(w.start.toFixed(3)), end: Number(Math.max(w.start + 0.05, Math.min(edgeDur, w.end)).toFixed(3)) }))
+                        : timedWordsForChunk(script, null, edgeDur, 0);
+                    break;
+                }
                 let fallbackAudio = await synthesizeSpeech(script, options.edgeVoice || voiceId, {
                     speed: 1.0,
                     lang,
-                    engine: fallbackEngine === 'gtts' ? 'gtts' : 'edge',
+                    engine: 'gtts',
                     edgeVoice: options.edgeVoice,
                 });
                 fallbackAudio = await removeSilence(fallbackAudio);
@@ -169,10 +180,31 @@ export async function synthesizeVoiceover(script, voiceId, jobId, expectedMaxSec
                     // changing the global TTS_ENGINE default. noFallback keeps
                     // a transient error from silently mixing a robotic gTTS
                     // chunk into a Gemini-voiced script.
-                    let part = await synthesizeSpeech(chunk, voiceId, { speed: 1.0, lang, engine: options.engine, edgeVoice: options.edgeVoice, noFallback: true });
+                    const chunkEngine = options.engine || config.ttsEngine;
+                    let part, partDur, rawWords = null;
+                    if (chunkEngine === 'edge') {
+                        // Edge gives exact WordBoundary timings per word, so skip
+                        // the Gemini transcribe alignment pass entirely and do
+                        // not trim silence (which would shift every timestamp).
+                        const edge = await synthesizeEdgeWithTimings(chunk, voiceId, { edgeVoice: options.edgeVoice });
+                        part = edge.audio;
+                        partDur = (await probeAudioDuration(part)) || (chunk.split(/\s+/).length / 2.6);
+                        if (edge.words.length) {
+                            alignedWords.push(...edge.words.map((w) => ({
+                                word: w.word,
+                                start: Number((offset + w.start).toFixed(3)),
+                                end: Number((offset + Math.max(w.start + 0.05, Math.min(partDur, w.end))).toFixed(3)),
+                            })));
+                        } else {
+                            alignedWords.push(...timedWordsForChunk(chunk, null, partDur, offset));
+                        }
+                        offset += partDur;
+                        parts.push(part);
+                        continue;
+                    }
+                    part = await synthesizeSpeech(chunk, voiceId, { speed: 1.0, lang, engine: options.engine, edgeVoice: options.edgeVoice, noFallback: true });
                     part = await removeSilence(part);
-                    const partDur = (await probeAudioDuration(part)) || (chunk.split(/\s+/).length / 1.7);
-                    let rawWords = null;
+                    partDur = (await probeAudioDuration(part)) || (chunk.split(/\s+/).length / 1.7);
                     try { rawWords = await transcribeWords(part, { referenceScript: chunk }); } catch { /* proportional fallback below */ }
                     alignedWords.push(...timedWordsForChunk(chunk, rawWords, partDur, offset));
                     offset += partDur;
@@ -207,7 +239,7 @@ export async function synthesizeVoiceover(script, voiceId, jobId, expectedMaxSec
 
     await logEvent(
         "Agent 3",
-        `Voiceover ready: ${Math.round(duration)}s, ${words.length} word timestamps (FREE: ${config.ttsEngine})`,
+        `Voiceover ready: ${Math.round(duration)}s, ${words.length} word timestamps (FREE: ${options.engine || config.ttsEngine})`,
         { jobId }
     );
         return { voiceoverUrl: data.publicUrl, words, duration, syncPrecisionMs: config.subtitleSyncPrecisionMs };
@@ -331,7 +363,7 @@ export async function pickMusic(energyLevel, jobId, brief = {}) {
                         genre: found.genre,
                         bpm: found.bpm,
                         instrumental: true,
-                        license: `${found.license} | content_id_safe: ${found.contentIdSafe}`,
+                        license_note: `${found.license} | content_id_safe: ${found.contentIdSafe}`,
                     });
             } catch { /* library caching is best-effort */ }
             return found;
