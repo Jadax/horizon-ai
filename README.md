@@ -235,3 +235,15 @@ supabase/COMPLETE_SETUP.sql  the entire DB schema (one file, by design)
 - **Pexels**: if `PEXELS_API_KEY` is unset, stock search silently falls back to Pixabay-only — the dashboard diagnostics panel will show Pexels as "Down" until a key is set.
 - **Social discovery**: public RSS, platform metadata, trend services, and configured feeds are used to discover topics. They are research inputs, not a licence to reuse third-party video.
 - **Long-form clipper**: platform URLs require an explicit confirmation that you own the video or have rights to clip it. For other creators' material, use the platform export or obtain written permission first.
+
+
+<!-- astraiva-footer -->
+---
+
+## More from Astraiva
+
+HorizonAI is part of the [Astraiva](https://astraiva.app/) catalogue by Tushant Sharma.
+
+- Product page: https://astraiva.app/#tools
+- All apps, games and tools: https://astraiva.app/
+- Support the studio: https://ko-fi.com/jadax
