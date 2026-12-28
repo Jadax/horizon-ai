@@ -9,7 +9,12 @@ import { logEvent } from "../supabase.js";
 
 const cache = new Map();
 
-export function playlistCategoryFor(title = "", hashtags = [], description = "") {
+export function playlistCategoryFor(title = "", hashtags = [], description = "", nicheName = "") {
+  // Dedicated shelf for the Indian viral / Gen-Z trending lane (kept out of
+  // the evergreen money/health/science playlists so binge sessions stay on-topic).
+  if (/trend|viral/i.test(String(nicheName || ""))) {
+    return { name: "Trending & Viral", description: "Fast 30-second Hindi breakdowns of the internet moments, film, cricket and celebrity stories everyone is talking about." };
+  }
   const hay = `${title} ${(hashtags || []).join(" ")} ${description}`.toLowerCase();
   const cats = [
     {
@@ -43,10 +48,10 @@ export function playlistCategoryFor(title = "", hashtags = [], description = "")
   return { name: "30-Second Breakdowns", description: "Daily 30-second curiosity breakdowns — money, AI, health and science." };
 }
 
-export async function addVideoToPlaylist(channelKey, videoId, { title, description = "", hashtags = [], jobId = null, language = "en" } = {}) {
+export async function addVideoToPlaylist(channelKey, videoId, { title, description = "", hashtags = [], jobId = null, language = "en", nicheName = "" } = {}) {
   try {
     const yt = await youtubeClient(channelKey || "primary");
-    const category = playlistCategoryFor(title, hashtags, description);
+    const category = playlistCategoryFor(title, hashtags, description, nicheName);
     // Separate playlists per language keep the channel easier to sort later.
     const playlistName = language === "hi" ? `हिंदी · ${category.name}` : category.name;
     let map = cache.get(channelKey || "primary");

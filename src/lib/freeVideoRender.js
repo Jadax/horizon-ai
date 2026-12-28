@@ -162,8 +162,10 @@ function buildAssSubtitles(captions, overlays = [], style = {}) {
   const outline = Number(style.outline) || texture.outline;
   const shadow = Number(style.shadow) || texture.shadow;
   const bold = style.bold === undefined ? texture.bold : Number(style.bold);
-  const spacing = Number(style.spacing) || texture.spacing;
-  const header = [
+  // Devanagari shaping breaks with ANY positive letter-spacing (dotted
+  // circles appear between glyphs), so Hindi captions/overlays always use 0.
+  const spacing = isHindi ? 0 : (Number(style.spacing) || texture.spacing);
+  let header = [
     '[Script Info]',
     'ScriptType: v4.00+',
     'PlayResX: 1080',
@@ -207,6 +209,12 @@ function buildAssSubtitles(captions, overlays = [], style = {}) {
     '[Events]',
     'Format: Layer, Start, End, Style, Text',
   ].join('\n');
+  // Hindi overlays: every Arial-based overlay style (Kinetic/Tech/Travel/Lore/
+  // Pet/SFX) must use the Devanagari display face with zero spacing, otherwise
+  // libass falls back to a spaced font and the hook renders with dotted circles.
+  if (isHindi) {
+    header = header.replace(/^(Style: [^,]+),Arial,(\d+),(.*),1$/gm, `$1,${HINDI_FONT},$2,$3,0`);
+  }
   const clean = (t) => String(t || '').replace(/[{}]/g, '').replace(/\\N/g, ' ').replace(/\n/g, ' ').replace(/\\fad\([^)]*\)/gi, '').replace(/\\fscx\d+/gi, '').replace(/\\fscy\d+/gi, '').replace(/\\frz[\d.]+/gi, '').replace(/\\blur[\d.]+/gi, '').replace(/\\[a-z]+\([^)]*\)/gi, '').replace(/\\[a-z]+/gi, '');
 
   // PUNCH-CARD caption style (stolen from clipforge's 爆款 phrase-cards +
@@ -260,7 +268,9 @@ function buildAssSubtitles(captions, overlays = [], style = {}) {
     for (const w of style.emphasis || []) {
       const word = String(w).trim();
       if (!word) continue;
-      const re = new RegExp(`(^|\\s)(${escapeRe(word)})(?=[\\s.!?,;]|$)`, "i");
+      // Danda (।) and Devanagari punctuation also end a sentence in Hindi —
+      // without them the emphasis word at sentence-end never highlighted.
+      const re = new RegExp(`(^|\\s)(${escapeRe(word)})(?=[\\s.!?,;।॥]|$)`, "i");
       out = out.replace(re, `$1{\\c&H0000FFFF}${word}{\\r}`);
     }
     return out;
@@ -366,9 +376,16 @@ async function renderWithFFmpeg(payload, jobId) {
       await writeFile(audioFile, Buffer.from(audioBuffer));
     }
     if (payload.musicUrl) {
-      const musicRes = await fetch(payload.musicUrl);
-      if (!musicRes.ok) throw new Error(`Could not fetch music: HTTP ${musicRes.status}`);
-      await writeFile(musicFile, Buffer.from(await musicRes.arrayBuffer()));
+      // A dead music URL must never kill an otherwise finished render — drop
+      // the bed, keep the voice, captions and SFX, and log the miss.
+      try {
+        const musicRes = await fetch(payload.musicUrl);
+        if (!musicRes.ok) throw new Error(`HTTP ${musicRes.status}`);
+        await writeFile(musicFile, Buffer.from(await musicRes.arrayBuffer()));
+      } catch (musicErr) {
+        console.warn(`[FFmpeg] Music bed unavailable (${musicErr.message}) — rendering without music`);
+        payload.musicUrl = null;
+      }
     }
 
     // Built as an argv array and run via execFile (no shell) instead of a

@@ -309,6 +309,7 @@ export async function uploadScheduled({ videoUrl, title, description, tags, comm
         hashtags: publishPackage?.metadata?.hashtags || [],
         jobId,
         language: nicheRow?.language || "en",
+        nicheName: niche || nicheRow?.niche_name || "",
       });
       publishedTo.push({ platform: 'youtube', videoId: data.id, status: 'scheduled' });
       // Multi-channel fan-out: (pipeline_log_id, platform) is the upsert key,

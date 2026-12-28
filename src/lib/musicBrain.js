@@ -140,7 +140,9 @@ async function searchIncompetech(energy, limit = 5) {
     .filter((t) => t.energy === energy)
     .map((t) => ({
       title: t.title,
-      track_url: `https://incompetech.com/music/royalty-free/mp3-royaltyfree/${encodeURIComponent(t.title.replace(/\s+/g, "%20"))}.mp3`,
+      // encodeURIComponent only — the old replace("%20") + encode double-encoded
+      // spaces to "%2520" and made every multi-word track URL 404.
+      track_url: `https://incompetech.com/music/royalty-free/mp3-royaltyfree/${encodeURIComponent(t.title)}.mp3`,
       energy_level: energy,
       mood_tags: t.moods,
       genre: t.genre,

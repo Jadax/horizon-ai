@@ -86,7 +86,7 @@ Report three separate lists:
 Return JSON only:
 {"scores":{"hook_strength":0,"pattern_interrupt_frequency":0,"narrative_flow":0,"information_density":0,"emotional_curve":0,"platform_fit":0,"viral_potential":0},"total":0,"blocking_issues":[],"improvements":[],"viral_boosters":[],"revision_notes":[{"line":"...","required_change":"..."}],"passed":false}`;
 
-function deterministicIssues(script, title) {
+function deterministicIssues(script, title, language = "en") {
   const issues = [];
   const words = String(script || "").trim().split(/\s+/).filter(Boolean);
   if (words.length < 20) issues.push(`Script has only ${words.length} words — too short for engagement`);
@@ -94,6 +94,23 @@ function deterministicIssues(script, title) {
   if (banned.length) issues.push(`Banned language: ${banned.slice(0, 5).join(", ")}`);
   if (!String(title || "").trim()) issues.push("Title is missing");
   if (String(title || "").length > 100) issues.push("Title exceeds 100 characters");
+
+  // Hindi output must be real, correctly encoded Devanagari — mojibake
+  // ("à¤…"), Romanized Hindi ("kaise hota hai"), or English-only drift should
+  // never reach a render or a publish.
+  if (language === "hi") {
+    const whole = `${script} ${title}`;
+    if (/[ÃÂ]|à¤|à¥|àª|à«/.test(whole)) issues.push("Garbled/mojibake characters in Hindi text");
+    const devanagari = (String(script || "").match(/[\u0900-\u097F]/g) || []).length;
+    if (devanagari < 20) issues.push("Hindi script must be written in Devanagari (got mostly non-Devanagari text)");
+    const latinWords = (String(script || "").match(/[A-Za-z]{3,}/g) || []).length;
+    const devWords = (String(script || "").match(/[\u0900-\u097F]+/g) || []).length;
+    if (devWords && latinWords > devWords * 0.35) issues.push("Too much Roman/English text in a Hindi script — write natural Hindi in Devanagari (common brand/tech names only)");
+    // Mixed-script tokens like "खौफless" (Devanagari + Latin letters glued
+    // together) are a real Hindi spelling bug the model produces occasionally.
+    const mixed = (String(script || "").match(/[\u0900-\u097F]+[A-Za-z]+|[A-Za-z]+[\u0900-\u097F]+/g) || []);
+    if (mixed.length) issues.push(`Mixed-script/Hindi spelling bug: ${[...new Set(mixed)].slice(0, 4).join(", ")} — write the whole word in Devanagari (e.g. खौफ़नाक / बेखौफ़)`);
+  }
 
   // Hook strength and pacing are judged by the calibrated LLM critic
   // (hook_strength / pattern_interrupt_frequency dimensions). The old
@@ -103,9 +120,9 @@ function deterministicIssues(script, title) {
   return issues;
 }
 
-export async function gradeContent({ script, title, niche, platforms = ["youtube"], threshold = null }) {
+export async function gradeContent({ script, title, niche, language = "en", platforms = ["youtube"], threshold = null }) {
   const passThreshold = Number.isFinite(Number(threshold)) && Number(threshold) > 0 ? Number(threshold) : config.contentQualityThreshold;
-  const hardIssues = deterministicIssues(script, title);
+  const hardIssues = deterministicIssues(script, title, language);
   if (hardIssues.length) {
     return {
       score: 0,
@@ -127,8 +144,8 @@ export async function gradeContent({ script, title, niche, platforms = ["youtube
     temperature: 0,
     label: "gradeContent",
     messages: [
-      { role: "system", content: CRITIC_SYSTEM },
-      { role: "user", content: JSON.stringify({ niche, platforms, title, script }) },
+      { role: "system", content: CRITIC_SYSTEM + (language === "hi" ? `\n\nHINDI LANGUAGE GATE (mandatory for language="hi"): the script/title must be natural, grammatical Hindi in Devanagari with correct spelling and matras. Flag to blocking_issues any spelling/matra mistake, broken machine-translated Hindi, Romanized Hindi sentences, or full English sentences. Common English loanwords Indians actually use (AI, UPI, मीम, रिएक्शन, ट्रोल, वायरल) are fine. Also flag any defamation/rumour presented as proven fact, body-shaming, communal angle, or private/underage person named — those must be phrased as attributed reports or removed.` : "") },
+      { role: "user", content: JSON.stringify({ niche, language, platforms, title, script }) },
     ],
   });
   const review = JSON.parse(response.content || "{}");

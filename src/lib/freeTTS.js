@@ -266,12 +266,24 @@ export async function synthesizeEdgeWithTimings(text, voiceId, options = {}) {
   await writeFile(tmpText, String(text || ''), 'utf8');
   try {
     const pythonBin = await resolvePythonBin();
-    await execFileAsync(pythonBin, ['-c', EDGE_TIMINGS_SCRIPT, tmpText, voice, rate, tmpOut, tmpJson], { timeout: 90000 });
-    const audio = await readFile(tmpOut);
-    if (audio.length < 1000) throw new Error('edge-tts returned empty audio');
-    let words = [];
-    try { words = JSON.parse(await readFile(tmpJson, 'utf8')); } catch { words = []; }
-    return { audio, words: Array.isArray(words) ? words : [] };
+    // Edge's service occasionally closes the connection before audio
+    // ("ConnectionClosedBeforeAudio") under load — retry the same voice with
+    // short backoff before letting the caller fall back to another engine.
+    let lastErr = null;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        await execFileAsync(pythonBin, ['-c', EDGE_TIMINGS_SCRIPT, tmpText, voice, rate, tmpOut, tmpJson], { timeout: 90000 });
+        const audio = await readFile(tmpOut);
+        if (audio.length < 1000) throw new Error('edge-tts returned empty audio');
+        let words = [];
+        try { words = JSON.parse(await readFile(tmpJson, 'utf8')); } catch { words = []; }
+        return { audio, words: Array.isArray(words) ? words : [] };
+      } catch (err) {
+        lastErr = err;
+        if (attempt < 3) await new Promise((r) => setTimeout(r, 900 * attempt + Math.floor(Math.random() * 400)));
+      }
+    }
+    throw lastErr;
   } finally {
     await unlink(tmpText).catch(() => {});
     await unlink(tmpOut).catch(() => {});

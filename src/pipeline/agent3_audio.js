@@ -140,6 +140,7 @@ export async function synthesizeVoiceover(script, voiceId, jobId, expectedMaxSec
         };
 
         const chunks = splitScriptForTTS(script);
+        const primaryEngine = options.engine || config.ttsEngine;
         let audioBuffer, words;
         for (let attempt = 1; ; attempt++) {
             if (attempt >= 3) {
@@ -149,14 +150,20 @@ export async function synthesizeVoiceover(script, voiceId, jobId, expectedMaxSec
                 await logEvent("Agent 3", `Falling back to ${fallbackEngine} for this run (primary Gemini TTS unavailable)`, { jobId, level: "warn" });
                 if (fallbackEngine !== 'gtts') {
                     // Edge fallback: keep the real WordBoundary timestamps from
-                    // the service instead of proportional guessing.
-                    const edgeFallback = await synthesizeEdgeWithTimings(script, options.edgeVoice || voiceId, { edgeVoice: options.edgeVoice });
-                    const edgeDur = (await probeAudioDuration(edgeFallback.audio)) || (script.split(/\s+/).length / 2.6);
-                    audioBuffer = edgeFallback.audio;
-                    words = edgeFallback.words.length
-                        ? edgeFallback.words.map((w) => ({ word: w.word, start: Number(w.start.toFixed(3)), end: Number(Math.max(w.start + 0.05, Math.min(edgeDur, w.end)).toFixed(3)) }))
-                        : timedWordsForChunk(script, null, edgeDur, 0);
-                    break;
+                    // the service instead of proportional guessing. If Edge is
+                    // down even here, fall through to gTTS rather than failing
+                    // the whole video.
+                    try {
+                        const edgeFallback = await synthesizeEdgeWithTimings(script, options.edgeVoice || voiceId, { edgeVoice: options.edgeVoice });
+                        const edgeDur = (await probeAudioDuration(edgeFallback.audio)) || (script.split(/\s+/).length / 2.6);
+                        audioBuffer = edgeFallback.audio;
+                        words = edgeFallback.words.length
+                            ? edgeFallback.words.map((w) => ({ word: w.word, start: Number(w.start.toFixed(3)), end: Number(Math.max(w.start + 0.05, Math.min(edgeDur, w.end)).toFixed(3)) }))
+                            : timedWordsForChunk(script, null, edgeDur, 0);
+                        break;
+                    } catch (edgeErr) {
+                        await logEvent("Agent 3", `Edge fallback unavailable (${String(edgeErr.message).slice(-90)}) — using gTTS`, { jobId, level: "warn" });
+                    }
                 }
                 let fallbackAudio = await synthesizeSpeech(script, options.edgeVoice || voiceId, {
                     speed: 1.0,
@@ -171,6 +178,24 @@ export async function synthesizeVoiceover(script, voiceId, jobId, expectedMaxSec
                 break;
             }
             try {
+                // Edge neural TTS: synthesize the whole script in ONE call
+                // (Edge has no per-request length limit like Gemini TTS) and
+                // use its native WordBoundary timings — far fewer connections
+                // than per-chunk calls, so fewer transient connection drops,
+                // and no Gemini transcribe alignment pass needed.
+                if (primaryEngine === 'edge') {
+                    const edge = await synthesizeEdgeWithTimings(script, voiceId, { edgeVoice: options.edgeVoice });
+                    const edgeDur = (await probeAudioDuration(edge.audio)) || (script.split(/\s+/).length / 2.6);
+                    audioBuffer = edge.audio;
+                    words = edge.words.length
+                        ? edge.words.map((w) => ({
+                            word: w.word,
+                            start: Number(w.start.toFixed(3)),
+                            end: Number(Math.max(w.start + 0.05, Math.min(edgeDur, w.end)).toFixed(3)),
+                        }))
+                        : timedWordsForChunk(script, null, edgeDur, 0);
+                    break;
+                }
                 const parts = [];
                 const alignedWords = [];
                 let offset = 0;
@@ -180,31 +205,10 @@ export async function synthesizeVoiceover(script, voiceId, jobId, expectedMaxSec
                     // changing the global TTS_ENGINE default. noFallback keeps
                     // a transient error from silently mixing a robotic gTTS
                     // chunk into a Gemini-voiced script.
-                    const chunkEngine = options.engine || config.ttsEngine;
-                    let part, partDur, rawWords = null;
-                    if (chunkEngine === 'edge') {
-                        // Edge gives exact WordBoundary timings per word, so skip
-                        // the Gemini transcribe alignment pass entirely and do
-                        // not trim silence (which would shift every timestamp).
-                        const edge = await synthesizeEdgeWithTimings(chunk, voiceId, { edgeVoice: options.edgeVoice });
-                        part = edge.audio;
-                        partDur = (await probeAudioDuration(part)) || (chunk.split(/\s+/).length / 2.6);
-                        if (edge.words.length) {
-                            alignedWords.push(...edge.words.map((w) => ({
-                                word: w.word,
-                                start: Number((offset + w.start).toFixed(3)),
-                                end: Number((offset + Math.max(w.start + 0.05, Math.min(partDur, w.end))).toFixed(3)),
-                            })));
-                        } else {
-                            alignedWords.push(...timedWordsForChunk(chunk, null, partDur, offset));
-                        }
-                        offset += partDur;
-                        parts.push(part);
-                        continue;
-                    }
-                    part = await synthesizeSpeech(chunk, voiceId, { speed: 1.0, lang, engine: options.engine, edgeVoice: options.edgeVoice, noFallback: true });
+                    let part = await synthesizeSpeech(chunk, voiceId, { speed: 1.0, lang, engine: options.engine, edgeVoice: options.edgeVoice, noFallback: true });
                     part = await removeSilence(part);
-                    partDur = (await probeAudioDuration(part)) || (chunk.split(/\s+/).length / 1.7);
+                    const partDur = (await probeAudioDuration(part)) || (chunk.split(/\s+/).length / 1.7);
+                    let rawWords = null;
                     try { rawWords = await transcribeWords(part, { referenceScript: chunk }); } catch { /* proportional fallback below */ }
                     alignedWords.push(...timedWordsForChunk(chunk, rawWords, partDur, offset));
                     offset += partDur;

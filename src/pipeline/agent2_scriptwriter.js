@@ -282,7 +282,10 @@ export async function writeScript(niche, topic, loreContext, jobId) {
   const TTS_WORDS_PER_SECOND = niche.editing_style_preset?.ttsEngine === "edge" ? 2.4 : 2.8;
   const wordsMin = Math.round(minSeconds * TTS_WORDS_PER_SECOND);
   const wordsMax = Math.round(maxSeconds * TTS_WORDS_PER_SECOND);
-  const loopMode = maxSeconds <= 70;
+  // Viral trending lane ends on a crisp comment question instead of a loop —
+  // forcing a mid-sentence loop on fast news produced duplicated/awkward
+  // endings ("क्या चौदह साल के" → "चौदह साल के वैभव…").
+  const loopMode = maxSeconds <= 70 && !niche.editing_style_preset?.viralLane;
   const titlePatternHint = await getTitlePatternInsight(niche.niche_name).catch(() => null);
   const creativeFeedback = await getCreativeFeedback(niche.niche_name).catch(() => null);
   const variationBrief = await getVariationBrief(niche.niche_name).catch(() => null);
@@ -325,6 +328,25 @@ export async function writeScript(niche, topic, loreContext, jobId) {
     `PATTERN INTERRUPTS: Every 5-7 seconds, something MUST change — new fact, pace shift, emotional turn, or visual reveal. Never let 3 sentences pass without a fresh stimulus.`,
     `EMOTIONAL_CURVE: Start with surprise/curiosity → build tension → deliver revelation → end with satisfaction or empowerment. Every script must have a feeling arc, not just information.`,
     `TOP FORMATS in this niche: ${(viralPatterns.topFormats || []).join(", ")}`,
+    niche.editing_style_preset?.viralLane
+      ? [
+          "VIRAL / GEN-Z TRENDING LANE (Indian internet right now): this video explains a fast-moving desi trending moment (celebrity, film, cricket, viral protest, meme, internet feud, reality-TV moment, social-media storm) to a Gen-Z / young-millennial Indian audience.",
+          "FORMULA (25-35s):",
+          "  1. HOOK (0-2s): name the person/moment + the exact shocking/reaction beat. e.g. 'X ने एक लाइन कही और पूरा इंटरनेट…' — statement, present tense, same voice as a sharp friend telling you what just happened.",
+          "  2. WHO/WHAT (3-8s): one-line context for someone who saw the trend but not the story (who, what happened, when).",
+          "  3. TWIST/DETAIL (8-20s): the specific detail, quote or number from the source context that makes people react — only facts present in TRENDING TOPIC / THREAD CONTEXT. If a claim is reported/alleged, say 'रिपोर्ट्स के मुताबिक' and attribute; never state rumours or allegations as proven.",
+          "  4. WHY IT MATTERS / GEN-Z TAKE (20-27s): why people are angry/amused/obsessed, what it says about fandom, internet culture or the celeb's image — a specific take viewers can agree or disagree with.",
+          `  5. COMMENT QUESTION (last line): a short binary/debate question that makes viewers comment their side${loopMode ? " — fold it into the loop ending if LOOP_MODE=true" : " — end the script on this question (LOOP_MODE=false, so do NOT cut the last sentence off mid-phrase)"}.`,
+          "SAFETY & QUALITY (mandatory): factual, attributed, no defamation, no body-shaming, no communal/caste angle, no obscene or abusive language, no private addresses/phone numbers, no naming minors. Keep it playful-smart (Gen-Z Hinglish energy), never cheap or hateful. If the story is only a rumour with no concrete detail, explain the reaction/trend itself instead of the rumour.",
+          "SOURCE HYGIENE: TRENDING TOPIC / THREAD CONTEXT often end with a ' - Publisher Name' suffix or contain headline fragments — never read publisher names aloud and never copy a headline verbatim; rewrite it as natural spoken Hindi. Only use details present in the supplied context; if a name/number/date is not in the context, leave it out instead of guessing.",
+          "FACTUAL DISCIPLINE: Your training memory is NOT a source. Never add a number, record, quote, score, captain/player name, film name, date, or 'reports say' detail that is not written in THREAD CONTEXT / TRENDING TOPIC. If the context is thin (just a headline), build the script around what the headline itself confirms + the safe public reaction (people are trending it, fans are debating) and ask the viewer's opinion — do NOT fill gaps with guessed specifics.",
+          "HINDI: casual, clear, Delhi/Mumbai Gen-Z Hindi in Devanagari — mixing normal spoken English words where Indians actually use them ('मीम', 'रिएक्शन', 'वायरल', 'ट्रोल', 'स्टेटस' जैसे शब्द आम हैं, इन्हें देवनागरी में लिखो; AI/UPI जैसे नाम Latin में चल सकते हैं), but every sentence must read like natural spoken Hindi with correct spelling and matras — never Roman letters for Hindi words.",
+          "NO MIXED WORDS: never glue English letters onto a Hindi word (e.g. 'खौफless', 'दिलful', 'मज़ाful' are WRONG). Use a full Hindi word (बेखौफ़, दिलचस्प, मज़ेदार) or a separate English loanword written in Devanagari. Double-check every word's spelling and matra before output.",
+        ].join(" ")
+      : null,
+    language === "hi" && !niche.editing_style_preset?.viralLane
+      ? "HINDI SPELLING & GRAMMAR (mandatory): write shudh, natural spoken Hindi in Devanagari — every sentence must be grammatical with correct matras (check है vs हैं, क्यों, कर, रहा/रही/रहे, हुआ/हुई, रुपये, प्रतिशत, साल, लोग, बहुत). No Romanized Hindi. Common English loanwords are fine in Devanagari (रिएक्शन, ट्रोल) or in Latin only for brand/tech names (AI, UPI). Read every sentence as if speaking aloud to a friend in Delhi or Lucknow — if it sounds like translated English, rewrite it."
+      : null,
     niche.editing_style_preset?.explainerMode
       ? [
           "EXPLAINER_MODE: this is an 'explained for dummies' video. The topic candidate is only a pointer — identify the underlying evergreen subject behind it and explain THAT from scratch. If the candidate is about a new movie of the Odyssey, the video is about the Odyssey legend itself (its story, why it survived 2800 years), not the movie. If it's a question, answer the question properly.",
@@ -431,6 +453,7 @@ export async function writeScript(niche, topic, loreContext, jobId) {
         script: out.script,
         title: out.title,
         niche: niche.niche_name,
+        language,
         platforms: niche.run_platforms || config.publishPlatforms,
         // Dashboard-set per-niche quality gate (editing_style_preset
         // .qualityThreshold) overrides the global default.
@@ -484,6 +507,17 @@ export async function writeScript(niche, topic, loreContext, jobId) {
   const HOOK_STYLES = ["shocking_stat", "curiosity_gap", "outcome_first", "pattern_interrupt", "contrarian"];
   out.hook_style = HOOK_STYLES.includes(out.hook_style) ? out.hook_style : "curiosity_gap";
   out.hook_text = String(out.hook_text || "").replace(/[#*_]/g, "").replace(/\s+/g, " ").trim().slice(0, 48);
+  // Hindi tags: drop any Devanagari tag whose words don't appear in the
+  // title/script/description — catches LLM name typos like "सचित तेंदुलकर"
+  // (real name "सचिन") before they reach YouTube search metadata.
+  if (language === "hi" && Array.isArray(out.tags)) {
+    const corpus = `${out.title || ""} ${out.script || ""} ${out.description || ""}`;
+    out.tags = out.tags.filter((tag) => {
+      const s = String(tag || "").trim();
+      if (!s || !/[\u0900-\u097F]/.test(s)) return Boolean(s);
+      return s.split(/\s+/).every((w) => corpus.includes(w));
+    });
+  }
   if (Array.isArray(out.hashtags)) {
     out.hashtags = [...new Set(out.hashtags
       .map((h) => `#${String(h).replace(/^#+/, "").replace(/[^\p{L}\p{N}_]/gu, "").toLowerCase()}`)

@@ -262,23 +262,28 @@ async function recentTopicKeys(nicheName, days = 14, limit = 30) {
 export async function rerankCandidates(candidates, niche, jobId, intel = null) {
     const pool = candidates.slice(0, 18);
     const explainer = !!niche.editing_style_preset?.explainerMode;
+    const viral = !!niche.editing_style_preset?.viralLane;
     const traitWeights = await getTopicTraitWeights(niche.niche_name).catch(() => new Map());
     const learnedLaneHint = traitWeights.size
       ? [...traitWeights.entries()].sort((a, b) => b[1].mean - a[1].mean)
           .map(([k, w]) => `${k}=${Math.round(w.mean * 100)}% (n=${w.samples})`).join(", ")
       : null;
-    try {
-        const res = await llmJson({
-            tier: "fast",
-            temperature: 0.15,
-            label: "candidateRerank",
-            // 8 dimensions x 18 candidates needs ~1.5-2k tokens; 900 truncated
-            // the JSON and silently fell back to raw trend ranking.
-            maxTokens: 2200,
-            messages: [
-                {
-                    role: "system",
-                    content: `You are a ruthless short-form executive producer scoring topic candidates for a high-RPM explainer channel aimed at broad English-speaking audiences in the US/UK/CA/AU plus India and Southeast Asia. Score EVERY candidate on eight dimensions, each 1-10:
+    const rerankSystem = viral
+      ? `You are a ruthless short-form executive producer scoring fast-moving Indian trending-topic candidates for a Hindi YouTube Shorts channel aimed at Gen-Z and young-millennial Indian viewers (Delhi, Mumbai, Lucknow, Patna, tier-2/3 cities, diaspora). Score EVERY candidate on eight dimensions, each 1-10:
+- mass_curiosity: is a large Indian audience talking about / searching this RIGHT NOW? (obscure local item or old news scores low)
+- explainability: can a viewer who saw the trend but missed the story get it in 30 seconds — who, what happened, why the reaction?
+- evergreen: will people still care in the next 24-72 hours? (fast viral moments score high for this lane; dead old news scores 1-3)
+- audience_pull: would a Gen-Z Indian viewer stop scrolling, send it to a friend, or comment a take? Gossip, cricket, film, memes, viral protests, internet feuds, reality-TV storm, everyday-life outrage score high.
+- factual_grounding: enough concrete detail in the supplied context (who/what/when/source) to make a truthful short WITHOUT inventing facts or reporting rumours as fact. Thin one-line items score low.
+- visualability: can the story be shown with stock/footage or bold text (celebration/event/crowd/phone/social-media vibe)? Pure abstract commentary scores low.
+- novelty: fresh — not a repeat of a story this niche already covered.
+- rpm_potential -> SHAREABILITY multiplier: how likely is this to be shared in WhatsApp/Instagram groups and spark comments? (debate, nostalgia, fandom, relatable outrage score 8-10; plain announcements score 3-5)
+Avoid: pure party politics without a people angle, tragedy/gore/disaster exploitation, communal/caste baiting, defamation or unproven allegations, body-shaming, anything sexual or involving minors. Do not pick medical/financial claims. Prefer an internet/Gen-Z moment or a celebrity/film/cricket story with a clear twist and lots of public reaction; if it is just PR or a dry official announcement, score it low.
+If current_niche_intel is supplied, use it as a tiebreaker: favor candidates whose angle matches a proven over-performing lane or hook angle RIGHT NOW.
+If learned_topic_lanes is supplied, it lists this niche's own historical success rates by transferable topic trait (topic_trait) — treat it as a soft tiebreaker, never as a reason to pick a weak/unshowable story.
+Also classify each candidate with 1-2 topic_traits from this exact list (prefer the trait that describes the WINNING ANGLE the video would take): ${TOPIC_TRAIT_GUIDE}. For this lane, internet_trend, celebrity_entertainment, cricket_sports and policy_explainer (when a rule change angered people) are the core traits.
+Return JSON only: {"scores":[{"index":0,"mass_curiosity":5,"explainability":5,"evergreen":5,"audience_pull":5,"factual_grounding":5,"visualability":5,"novelty":5,"rpm_potential":5,"topic_traits":["internet_trend"]}]}`
+      : `You are a ruthless short-form executive producer scoring topic candidates for a high-RPM explainer channel aimed at broad English-speaking audiences in the US/UK/CA/AU plus India and Southeast Asia. Score EVERY candidate on eight dimensions, each 1-10:
 - mass_curiosity: would a broad, all-ages audience genuinely want this explained? (niche in-jokes, local news, personal posts score low)
 - explainability: is there a real story/mechanism to teach in 45 seconds with a surprising payoff?
 - evergreen: will this still be worth watching in five years? (news cycles, drama, memes score low)
@@ -293,13 +298,26 @@ LONG-TERM MONETIZATION RULE: pick ideas that stay relevant for years (not news p
 If learned_topic_lanes is supplied, it lists this niche's own historical success rates by transferable topic trait (topic_trait) — treat it as a soft tiebreaker, never as a reason to pick a weak/unshowable story.
 Also classify each candidate with 1-2 topic_traits from this exact list (prefer the trait that describes the WINNING ANGLE the video would take): ${TOPIC_TRAIT_GUIDE}.
 Concrete object/mechanism stories (object_curiosity) and price mechanics (price_mechanic) are usually stronger than abstract macro_finance or generic news; use the list honestly.
-Return JSON only: {"scores":[{"index":0,"mass_curiosity":5,"explainability":5,"evergreen":5,"audience_pull":5,"factual_grounding":5,"visualability":5,"novelty":5,"rpm_potential":5,"topic_traits":["object_curiosity","price_mechanic"]}]}` ,
+Return JSON only: {"scores":[{"index":0,"mass_curiosity":5,"explainability":5,"evergreen":5,"audience_pull":5,"factual_grounding":5,"visualability":5,"novelty":5,"rpm_potential":5,"topic_traits":["object_curiosity","price_mechanic"]}]}`;
+    try {
+        const res = await llmJson({
+            tier: "fast",
+            temperature: 0.15,
+            label: "candidateRerank",
+            // 8 dimensions x 18 candidates needs ~1.5-2k tokens; 900 truncated
+            // the JSON and silently fell back to raw trend ranking.
+            maxTokens: 2200,
+            messages: [
+                {
+                    role: "system",
+                    content: rerankSystem,
                 },
                 {
                     role: "user",
                     content: JSON.stringify({
                         niche: niche.niche_name,
                         explainer_channel: explainer,
+                        viral_lane: viral,
                         current_niche_intel: intel?.digest ? String(intel.digest).slice(0, 1200) : null,
                         learned_topic_lanes: learnedLaneHint,
                         content_pillars: Array.isArray(niche.editing_style_preset?.contentPillars) ? niche.editing_style_preset.contentPillars : null,
@@ -319,17 +337,27 @@ Return JSON only: {"scores":[{"index":0,"mass_curiosity":5,"explainability":5,"e
         const scored = pool.map((candidate, index) => {
             const score = byIndex.get(index) || {};
             const curiosity = num(score.mass_curiosity) + num(score.explainability) + num(score.evergreen);
-            const grounded = num(score.factual_grounding);
+            // Viral lane: headline-only items (Google News links / thin RSS
+            // snippets) give the writer nothing to verify, so they were
+            // producing invented names/numbers. Clamp grounding below the
+            // eligibility bar unless the candidate carries real context.
+            const contextLen = String(candidate.selftext || "").trim().length;
+            const grounded = viral && contextLen < 60 ? Math.min(num(score.factual_grounding), 5) : num(score.factual_grounding);
             const visual = num(score.visualability);
             const production = num(score.audience_pull) + grounded + visual + num(score.novelty);
             const rpmPotential = num(score.rpm_potential);
             // A factually thin or unshowable story cannot enter the autopilot
-            // pipeline, however attractive its raw trend score.
-            const eligible = grounded >= 7 && visual >= 7 && production >= 26;
+            // pipeline, however attractive its raw trend score. Viral-lane
+            // news snippets are shorter, so grounding bar is 6 instead of 7.
+            const eligible = viral ? (grounded >= 6 && visual >= 6 && production >= 24) : (grounded >= 7 && visual >= 7 && production >= 26);
             // High-RPM advertiser-value lens adds 15% weight for monetizable
             // verticals (finance/AI/software/business/health/education) on top
-            // of curiosity and production readiness.
-            const baseBlend = (curiosity / 30) * (explainer ? 0.45 : 0.25) + (production / 40) * (explainer ? 0.30 : 0.55) + (rpmPotential / 10) * (explainer ? 0.25 : 0.20);
+            // of curiosity and production readiness. Viral lane swaps the
+            // rpm lens for freshness (evergreen = still relevant in 24-72h)
+            // + shareability, since trending topics live on speed.
+            const baseBlend = viral
+                ? (curiosity / 30) * 0.25 + (production / 40) * 0.35 + (rpmPotential / 10) * 0.25 + (num(score.evergreen) / 10) * 0.15
+                : (curiosity / 30) * (explainer ? 0.45 : 0.25) + (production / 40) * (explainer ? 0.30 : 0.55) + (rpmPotential / 10) * (explainer ? 0.25 : 0.20);
             // Learned topic-trait adjustment (from bayesian_posteriors written
             // by closedLoopLearner): nudges toward lanes that actually work on
             // THIS niche/channel, capped so it can never override quality gates.

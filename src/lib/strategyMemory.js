@@ -17,6 +17,8 @@ export const TOPIC_TRAITS = [
   "work_career",        // office/productivity/career
   "celebrity_entertainment",
   "weather_disaster_news",
+  "internet_trend",     // memes, viral protests, social-media storms, Gen-Z moments
+  "cricket_sports",     // cricket, IPL, athletes, match drama
 ];
 
 export const TOPIC_TRAIT_GUIDE = TOPIC_TRAITS.join(", ");
