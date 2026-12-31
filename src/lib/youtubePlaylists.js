@@ -15,6 +15,9 @@ export function playlistCategoryFor(title = "", hashtags = [], description = "",
   if (/trend|viral/i.test(String(nicheName || ""))) {
     return { name: "Trending & Viral", description: "Fast 30-second Hindi breakdowns of the internet moments, film, cricket and celebrity stories everyone is talking about." };
   }
+  if (/safebyte|privacy|cyber|security/i.test(String(nicheName || ""))) {
+    return { name: "Privacy & Security", description: "Practical 30-second cyber-safety checks — scams, phone privacy, data leaks and the exact settings that protect you." };
+  }
   const hay = `${title} ${(hashtags || []).join(" ")} ${description}`.toLowerCase();
   const cats = [
     {

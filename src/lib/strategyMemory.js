@@ -19,6 +19,9 @@ export const TOPIC_TRAITS = [
   "weather_disaster_news",
   "internet_trend",     // memes, viral protests, social-media storms, Gen-Z moments
   "cricket_sports",     // cricket, IPL, athletes, match drama
+  "privacy_risk",       // tracking, data collection, phone settings, privacy leaks
+  "scam_alert",         // fraud, phishing, OTP/UPI/bank scams, con tricks
+  "security_breach",    // hacks, data leaks, account takeover, vulnerabilities
 ];
 
 export const TOPIC_TRAIT_GUIDE = TOPIC_TRAITS.join(", ");

@@ -120,9 +120,18 @@ function deterministicIssues(script, title, language = "en") {
   return issues;
 }
 
-export async function gradeContent({ script, title, niche, language = "en", platforms = ["youtube"], threshold = null }) {
+export async function gradeContent({ script, title, niche, language = "en", platforms = ["youtube"], threshold = null, sourceContext = "", strictGrounding = false, hookText = "" }) {
   const passThreshold = Number.isFinite(Number(threshold)) && Number(threshold) > 0 ? Number(threshold) : config.contentQualityThreshold;
   const hardIssues = deterministicIssues(script, title, language);
+  // Strict-grounding lanes (privacy/cyber + viral): absolute fear claims like
+  // "Every QR code is tracking you" are overgeneralizations even when a source
+  // describes one bad case. Catch them deterministically before the render.
+  if (strictGrounding) {
+    const leads = `${hookText || ""} ${title || ""} ${String(script || "").split(/(?<=[.!?।])\s+/)[0] || ""}`;
+    if (/\b(every|all)\s+[^.!?]{0,45}\b(is|are|will|can|tracks?|tracking|collects?|collecting|steals?|stealing|siphons?|siphoning|leaks?|leaking|logs?|logging|spies|spying)\b/i.test(leads)) {
+      hardIssues.push("Overgeneralized absolute claim ('every/all ... is/are ...') — attribute to the specific case or use some/many/these");
+    }
+  }
   if (hardIssues.length) {
     return {
       score: 0,
@@ -144,8 +153,10 @@ export async function gradeContent({ script, title, niche, language = "en", plat
     temperature: 0,
     label: "gradeContent",
     messages: [
-      { role: "system", content: CRITIC_SYSTEM + (language === "hi" ? `\n\nHINDI LANGUAGE GATE (mandatory for language="hi"): the script/title must be natural, grammatical Hindi in Devanagari with correct spelling and matras. Flag to blocking_issues any spelling/matra mistake, broken machine-translated Hindi, Romanized Hindi sentences, or full English sentences. Common English loanwords Indians actually use (AI, UPI, मीम, रिएक्शन, ट्रोल, वायरल) are fine. Also flag any defamation/rumour presented as proven fact, body-shaming, communal angle, or private/underage person named — those must be phrased as attributed reports or removed.` : "") },
-      { role: "user", content: JSON.stringify({ niche, language, platforms, title, script }) },
+      { role: "system", content: CRITIC_SYSTEM
+        + (language === "hi" ? `\n\nHINDI LANGUAGE GATE (mandatory for language="hi"): the script/title must be natural, grammatical Hindi in Devanagari with correct spelling and matras. Flag to blocking_issues any spelling/matra mistake, broken machine-translated Hindi, Romanized Hindi sentences, or full English sentences. Common English loanwords Indians actually use (AI, UPI, मीम, रिएक्शन, ट्रोल, वायरल) are fine. Also flag any defamation/rumour presented as proven fact, body-shaming, communal angle, or private/underage person named — those must be phrased as attributed reports or removed.` : "")
+        + (strictGrounding ? `\n\nSTRICT GROUNDING GATE (mandatory for this lane): compare every specific factual claim in the title, hook_text and script (names, products, numbers, dates, behaviors, causes, "was caught sending", "logged your", "tracks you", "clones pages") against source_context. Any specific claim NOT supported by source_context or universally true general safety guidance must go into blocking_issues. Flag overgeneralizations ("every X is tracking you", "all apps steal...") when the source only describes a specific case or general risk. Flag fear-mongering, absolute guarantees ("100% safe", "vanish in seconds"), and accusations against a named company/product not stated in source_context. Keep the story accurate: it must be true to source_context, not a scarier invented version.` : "") },
+      { role: "user", content: JSON.stringify({ niche, language, platforms, title, script, hook_text: hookText || undefined, source_context: strictGrounding ? String(sourceContext || "").slice(0, 1800) : undefined, strict_grounding: strictGrounding || undefined }) },
     ],
   });
   const review = JSON.parse(response.content || "{}");

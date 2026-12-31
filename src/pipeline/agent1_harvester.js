@@ -263,6 +263,7 @@ export async function rerankCandidates(candidates, niche, jobId, intel = null) {
     const pool = candidates.slice(0, 18);
     const explainer = !!niche.editing_style_preset?.explainerMode;
     const viral = !!niche.editing_style_preset?.viralLane;
+    const privacy = !!niche.editing_style_preset?.privacyLane;
     const traitWeights = await getTopicTraitWeights(niche.niche_name).catch(() => new Map());
     const learnedLaneHint = traitWeights.size
       ? [...traitWeights.entries()].sort((a, b) => b[1].mean - a[1].mean)
@@ -298,6 +299,7 @@ LONG-TERM MONETIZATION RULE: pick ideas that stay relevant for years (not news p
 If learned_topic_lanes is supplied, it lists this niche's own historical success rates by transferable topic trait (topic_trait) — treat it as a soft tiebreaker, never as a reason to pick a weak/unshowable story.
 Also classify each candidate with 1-2 topic_traits from this exact list (prefer the trait that describes the WINNING ANGLE the video would take): ${TOPIC_TRAIT_GUIDE}.
 Concrete object/mechanism stories (object_curiosity) and price mechanics (price_mechanic) are usually stronger than abstract macro_finance or generic news; use the list honestly.
+${privacy ? `PRIVACY & CYBER SAFETY LANE: prioritize consumer stories that affect a normal person's phone, money or identity, with one concrete risk/mechanism and a defensive action the viewer can take today (phone privacy settings, trackers, app permissions, scam texts, phishing, OTP/UPI/bank fraud, password managers, public Wi-Fi, SIM swap, account takeover, data breaches, AI/deepfake scams, child/teen online safety). Reject enterprise-only CVEs, vendor PR, fear-only local crime, celebrity/party politics and any how-to-hack/abuse content. Score rpm_potential high for consumer cybersecurity/privacy (VPN, password-manager, banking-fraud and identity-protection advertisers pay premium CPMs).` : ""}
 Return JSON only: {"scores":[{"index":0,"mass_curiosity":5,"explainability":5,"evergreen":5,"audience_pull":5,"factual_grounding":5,"visualability":5,"novelty":5,"rpm_potential":5,"topic_traits":["object_curiosity","price_mechanic"]}]}`;
     try {
         const res = await llmJson({
@@ -342,7 +344,7 @@ Return JSON only: {"scores":[{"index":0,"mass_curiosity":5,"explainability":5,"e
             // producing invented names/numbers. Clamp grounding below the
             // eligibility bar unless the candidate carries real context.
             const contextLen = String(candidate.selftext || "").trim().length;
-            const grounded = viral && contextLen < 60 ? Math.min(num(score.factual_grounding), 5) : num(score.factual_grounding);
+            const grounded = (viral || privacy) && contextLen < 60 ? Math.min(num(score.factual_grounding), 5) : num(score.factual_grounding);
             const visual = num(score.visualability);
             const production = num(score.audience_pull) + grounded + visual + num(score.novelty);
             const rpmPotential = num(score.rpm_potential);

@@ -130,7 +130,7 @@ function formatSystemFor(nicheName) {
   const n = String(nicheName || "").toLowerCase();
   let key = "entertainment";
   if (/pet|leo|cat|animal/.test(n)) key = "pet";
-  else if (/tech|explai/.test(n)) key = "tech";
+  else if (/tech|explai|safebyte|cyber|privacy|security/.test(n)) key = "tech";
   else if (/travel/.test(n)) key = "travel";
   else if (/gaming|lore|histor|psych|myster|mindful|aesthetic|news|food|viral/.test(n)) key = "gaming";
   return `${FORMAT_RULES}\n\n${NICHE_TACTICS[key]}`;

@@ -298,9 +298,11 @@ export async function writeScript(niche, topic, loreContext, jobId) {
   // and silently fall back to PET patterns (compilation/POV formulas
   // injected into lore scripts) or generic hooks.
   const nicheKey = String(niche.niche_name || "").toLowerCase();
-  const patternAlias = { "gaming/lore": "Gaming", gaming: "Gaming", technology: "Technology", tech: "Technology", news: "Technology", explained: "Technology", finance: "Finance", pet: "Pet", leo: "Pet" }[nicheKey];
+  const isPrivacyLane = Boolean(niche.editing_style_preset?.privacyLane)
+    || /safebyte|privacy|cyber|security/i.test(nicheKey);
+  const patternAlias = isPrivacyLane ? "Technology" : { "gaming/lore": "Gaming", gaming: "Gaming", technology: "Technology", tech: "Technology", news: "Technology", explained: "Technology", finance: "Finance", pet: "Pet", leo: "Pet" }[nicheKey];
   const viralPatterns = (patternAlias && NICHE_VIRAL_PATTERNS[patternAlias]) || NICHE_VIRAL_PATTERNS[niche.niche_name] || NICHE_VIRAL_PATTERNS.Gaming || NICHE_VIRAL_PATTERNS.Pet || {};
-  const hookAlias = { "gaming/lore": "gaming", gaming: "gaming", psychology: "gaming", technology: "tech", explained: "news", news: "news", "news india": "news", pet: "pet", leo: "pet", finance: "finance" }[nicheKey];
+  const hookAlias = isPrivacyLane ? "tech" : { "gaming/lore": "gaming", gaming: "gaming", psychology: "gaming", technology: "tech", explained: "news", news: "news", "news india": "news", pet: "pet", leo: "pet", finance: "finance" }[nicheKey];
   const hookTemplates = (hookAlias && HOOK_TEMPLATES[hookAlias]) || HOOK_TEMPLATES[nicheKey] || HOOK_TEMPLATES.universal;
   const context = [
     `NICHE: ${niche.niche_name}`,
@@ -314,7 +316,7 @@ export async function writeScript(niche, topic, loreContext, jobId) {
     niche.editing_style_preset?.highRpmFocus
       ? (language === "hi"
         ? `HIGH-RPM + LARGE-MARKET LENS: aim at Indian viewers with money/career/health/tech/education stakes (personal finance & UPI/SIP, AI tools, jobs, health, everyday decisions). Keep the Hindi natural and conversational in Devanagari, using common English loanwords only where Indians actually say them (AI, SIP, UPI, EMI, app). Make it useful to a viewer in Delhi, Mumbai, Lucknow or Patna; no medical-cure or guaranteed-income claims.`
-        : `HIGH-RPM + LARGE-MARKET LENS: this channel is monetized by high-value advertisers (personal finance/money psychology, AI & software tools, business/productivity, health science, education/careers) and targets English-speaking audiences in the US/UK/CA/AU plus India and Southeast Asia. When truthful to the source, steer the angle toward the money / career / health / tech / everyday-decision implication (the viewer's wallet, body, work or phone). Write clean global English that travels across those markets: avoid US-only slang, local references or in-jokes unless the topic requires them, and avoid medical-cure or guaranteed-income claims.`)
+        : `HIGH-RPM + LARGE-MARKET LENS: this channel is monetized by high-value advertisers (personal finance/money psychology, consumer cybersecurity & privacy, AI & software tools, business/productivity, health science, education/careers) and targets English-speaking audiences in the US/UK/CA/AU plus India and Southeast Asia. When truthful to the source, steer the angle toward the money / career / health / tech / everyday-decision implication (the viewer's wallet, body, work or phone). Write clean global English that travels across those markets: avoid US-only slang, local references or in-jokes unless the topic requires them, and avoid medical-cure or guaranteed-income claims.`)
       : null,
     Array.isArray(niche.editing_style_preset?.contentPillars) && niche.editing_style_preset.contentPillars.length
       ? `LONG-TERM CONTENT PILLARS (this channel's durable lanes — frame the story as one of these so it stays searchable and monetizable for years, not just today's news):\n${niche.editing_style_preset.contentPillars.map((p, i) => `  ${i + 1}. ${p}`).join("\n")}\nANTI-BLAND RULE: never write a generic news recap, press-release summary, or textbook definition. Lead with a surprising concrete object, number, or contradiction; every video must teach one durable mechanism the viewer can retell tomorrow.`
@@ -328,6 +330,21 @@ export async function writeScript(niche, topic, loreContext, jobId) {
     `PATTERN INTERRUPTS: Every 5-7 seconds, something MUST change — new fact, pace shift, emotional turn, or visual reveal. Never let 3 sentences pass without a fresh stimulus.`,
     `EMOTIONAL_CURVE: Start with surprise/curiosity → build tension → deliver revelation → end with satisfaction or empowerment. Every script must have a feeling arc, not just information.`,
     `TOP FORMATS in this niche: ${(viralPatterns.topFormats || []).join(", ")}`,
+    isPrivacyLane
+      ? [
+          "PRIVACY & CYBER SAFETY LANE (SafeByte): plain-English, practical online-safety explainers for everyday phone and computer users (US/UK/CA/AU + India). 25-38 seconds, one concrete risk + one concrete fix.",
+          "FORMULA:",
+          "  1. HOOK (0-2s): the everyday action or 'your phone is doing X right now' reveal, tied to a real risk (money, WhatsApp/photos, identity, location). Statement, present tense, specific.",
+          "  2. STAKES (2-7s): who gets hurt and how, in one vivid concrete line (e.g. the money leaves before you notice; the scam works because the message looks official).",
+          "  3. MECHANISM (7-20s): how the trick/setting/attack actually works in 2 escalating, simple beats. Explain it so a non-technical parent understands it.",
+          "  4. FIX / SO-WHAT (20-28s): the exact defensive action the viewer can do today. If you are not 100% sure of an exact menu path, say 'check the privacy/security settings in the app' instead of inventing menu names. Never invent feature names, settings labels, statistics, company claims or vulnerability details — use facts from TRENDING TOPIC / THREAD CONTEXT plus universally true general guidance only.",
+          "STRICT SOURCING (non-negotiable): never claim a company, app or device did something unless the supplied context explicitly says it. Never infer a product's behavior from a repo name, headline, or your training memory — no 'was caught sending', no 'logged your secrets', no 'plaintext' claims unless the context text states it. Do not exaggerate what data was exposed (e.g. titles vs full messages). If the context is thin, make the video about the general risk + the universal fix (e.g. turn off telemetry, check app permissions, enable 2FA) without accusing a named product of unverified behavior. When in doubt, leave the claim out.",
+          "NO ABSOLUTE FEAR CLAIMS: never write 'every X is tracking you', 'all QR codes steal...', '100% safe', 'vanish in seconds', or similar overgeneralizations. Say 'some', 'fake', 'a new scam', 'malicious QR codes' and keep cause-and-effect physically realistic (e.g. a fake QR code can open a phishing page; it does not magically empty your accounts). The title and hook_text must be literally true to the context — not a scarier version of it.",
+          "  5. COMMENT QUESTION (last line): a short binary question that reveals whether they are protected (e.g. 'Have you turned this off yet?').",
+          "RULES: defensive guidance ONLY — never give instructions to hack, snoop, bypass, stalk or break into anyone's account/device. No fear-mongering, no 'you are 100% safe', no medical/legal/financial guarantees, no paid product promotion unless the source story is about it. Avoid blaming victims. Keep tone calm, sharp and empowering — the viewer should feel smarter, not panicked.",
+          "VISUALS: every visual_plan query must be plain English stock-footage terms (phone screen close-up, hands holding smartphone, laptop typing, wifi router, padlock, hacker hoodie, scam text message, bank app, data center) — one clear visual per line, no text-in-image requests.",
+        ].join(" ")
+      : null,
     niche.editing_style_preset?.viralLane
       ? [
           "VIRAL / GEN-Z TRENDING LANE (Indian internet right now): this video explains a fast-moving desi trending moment (celebrity, film, cricket, viral protest, meme, internet feud, reality-TV moment, social-media storm) to a Gen-Z / young-millennial Indian audience.",
@@ -455,6 +472,11 @@ export async function writeScript(niche, topic, loreContext, jobId) {
         niche: niche.niche_name,
         language,
         platforms: niche.run_platforms || config.publishPlatforms,
+        // Privacy/cyber + viral lanes get the strict grounding gate: claims
+        // must match source_context, no overgeneralized fear hooks.
+        strictGrounding: Boolean(niche.editing_style_preset?.privacyLane || niche.editing_style_preset?.viralLane),
+        sourceContext: `${topic.title || ""}\n${topic.selftext || ""}`,
+        hookText: out.hook_text || "",
         // Dashboard-set per-niche quality gate (editing_style_preset
         // .qualityThreshold) overrides the global default.
         threshold: niche.editing_style_preset?.qualityThreshold,
