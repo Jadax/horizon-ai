@@ -82,8 +82,17 @@ async function buildIntel(niche) {
     .slice(0, 14);
   if (!rows.length) return null;
 
+  // Competitor-breakdown stats (outlier multiple vs this set's median, winning
+  // duration): a video at 3x+ the median is a breakout, and the repeated shape
+  // of breakouts is the lane to copy (never the topic itself).
+  const sortedViews = rows.map((v) => v.views).sort((a, b) => a - b);
+  const medianViews = sortedViews.length % 2 ? sortedViews[Math.floor(sortedViews.length / 2)] : Math.round((sortedViews[sortedViews.length / 2 - 1] + sortedViews[sortedViews.length / 2]) / 2);
+  const sortedDur = rows.map((v) => v.durationSec).sort((a, b) => a - b);
+  const medianDuration = sortedDur.length % 2 ? sortedDur[Math.floor(sortedDur.length / 2)] : Math.round((sortedDur[sortedDur.length / 2 - 1] + sortedDur[sortedDur.length / 2]) / 2);
+  const outliers = rows.map((v) => ({ ...v, outlierMultiple: medianViews ? +(v.views / medianViews).toFixed(1) : 0 }));
+
   // Raw fallback digest if the LLM distillation fails
-  const rawDigest = rows.slice(0, 8).map((v) => `- "${v.title}" (${(v.views / 1000).toFixed(0)}K views${v.hashtags.length ? `, tags ${v.hashtags.slice(0, 4).join(" ")}` : ""})`).join("\n");
+  const rawDigest = outliers.slice(0, 8).map((v) => `- "${v.title}" (${(v.views / 1000).toFixed(0)}K views, ${v.outlierMultiple}x set median${v.outlierMultiple >= 3 ? " OUTLIER" : ""}${v.hashtags.length ? `, tags ${v.hashtags.slice(0, 4).join(" ")}` : ""})`).join("\n");
 
   let digest = rawDigest;
   try {
@@ -98,16 +107,17 @@ async function buildIntel(niche) {
           content: `You are a YouTube Shorts growth strategist analyzing real top-performing Shorts from the last 30 days for a faceless "explained" niche channel. From the supplied videos (title, views, likes, comments, hashtags) extract a compact creative brief for the writer/thumbnail/title team.
 Return JSON only:
 {"hook_archetypes":["3-5 winning first-3-second hook styles with a numeric proof point from the data"],
- "title_structures":["3-4 dominant title patterns with example titles"],
+ "title_structures":["3-4 dominant title patterns with example titles (each under 60 chars)"],
  "thematic_lanes":["3-4 topic/angle lanes that are over-performing right now"],
+ "gaps":["3 specific uncovered angles/questions viewers would click that these videos do NOT cover — must be original ideas, not repeats"],
  "hashtags":["#tag1","#tag2","#tag3","#tag4","#tag5"],
  "avoid":["2-3 overdone or weak angles"],
  "summary":"one sentence on what separates the winners"}
-Rules: ground every point in the supplied data, keep each bullet under 120 chars, no generic advice like "be engaging".`,
+Rules: ground every point in the supplied data (treat videos marked outlier_multiple >= 3 as the strongest signal), keep each bullet under 120 chars, no generic advice like "be engaging".`,
         },
         {
           role: "user",
-          content: JSON.stringify({ niche: niche.niche_name, videos: rows.map((v) => ({ title: v.title, views: v.views, likes: v.likes, comments: v.comments, durationSec: v.durationSec, hashtags: v.hashtags })) }),
+          content: JSON.stringify({ niche: niche.niche_name, median_views: medianViews, median_duration_sec: medianDuration, videos: outliers.map((v) => ({ title: v.title, views: v.views, outlier_multiple: v.outlierMultiple, likes: v.likes, comments: v.comments, durationSec: v.durationSec, hashtags: v.hashtags })) }),
         },
       ],
     });
@@ -118,6 +128,8 @@ Rules: ground every point in the supplied data, keep each bullet under 120 chars
       fmt("WINNING HOOK ARCHETYPES", parsed.hook_archetypes),
       fmt("DOMINANT TITLE STRUCTURES", parsed.title_structures),
       fmt("OVER-PERFORMING LANES", parsed.thematic_lanes),
+      fmt("GAPS / UNCOVERED ANGLES (original video ideas to mine)", parsed.gaps),
+      `WINNING LENGTH: median ${medianDuration}s across last-30d top Shorts; set median ${(medianViews / 1000).toFixed(0)}K views, breakout = 3x+ median`,
       parsed.hashtags?.length ? `COMMON HASHTAGS: ${parsed.hashtags.join(" ")}` : null,
       fmt("AVOID", parsed.avoid),
       `TOP RECENT OUTLIERS (real last-30d Shorts):\n${rawDigest}`,

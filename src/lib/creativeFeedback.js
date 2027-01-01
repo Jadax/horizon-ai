@@ -92,6 +92,57 @@ export async function getCreativeFeedback(nicheName) {
       }
     }
 
+    // CHANNEL REVIEW (Prompt-10 learnings): separate a CLICK problem (low
+    // views but healthy retention => title/first-frame packaging) from a
+    // CONTENT problem (low APV => opening/payoff fails), name one thing to
+    // stop/keep/improve, and point the writer at the winner's formula.
+    if (rows.length >= 3) {
+      const avgOf = (vals) => {
+        const v = vals.map(Number).filter((x) => Number.isFinite(x) && x > 0);
+        return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+      };
+      const avgApv = avgOf(rows.map((r) => r.yt_avg_view_percentage));
+      const avgCtr = avgOf(rows.map((r) => r.yt_ctr));
+      const viewList = rows.map((r) => Number(r.yt_views || 0)).sort((a, b) => a - b);
+      const mid = Math.floor(viewList.length / 2);
+      const medianViews = viewList.length % 2 ? viewList[mid] : (viewList[mid - 1] + viewList[mid]) / 2;
+      const clickProblems = rows.filter((r) => Number(r.yt_views || 0) < medianViews && Number(r.yt_avg_view_percentage || 0) >= 40);
+      const contentProblems = rows.filter((r) => Number(r.yt_avg_view_percentage || 0) > 0 && Number(r.yt_avg_view_percentage || 0) < 35);
+      const patternAgg = new Map();
+      for (const r of rows) {
+        if (!r.title_pattern) continue;
+        const e = patternAgg.get(r.title_pattern) || { views: 0, n: 0 };
+        e.views += Number(r.yt_views || 0);
+        e.n++;
+        patternAgg.set(r.title_pattern, e);
+      }
+      const patterns = [...patternAgg.entries()].map(([p, e]) => ({ p, avg: e.views / e.n, n: e.n })).sort((a, b) => b.avg - a.avg);
+      const review = [];
+      const w = winners[0];
+      if (w) {
+        const apv = Number(w.yt_avg_view_percentage || 0);
+        const ctr = Number(w.yt_ctr || 0);
+        const edge = (avgApv === null || apv >= avgApv) && (avgCtr === null || ctr >= avgCtr)
+          ? "strong hook and strong retention"
+          : (avgApv === null || apv >= avgApv)
+            ? "retention carried it (hook/payoff worked)"
+            : "packaging/click carried it";
+        review.push(`- Winner "${w.title}" (${Number(w.yt_views || 0).toLocaleString()} views, APV ${apv ? `${apv.toFixed(0)}%` : "n/a"}${ctr ? `, CTR ${ctr.toFixed(1)}%` : ""}): ${edge}.`);
+      }
+      if (clickProblems.length) {
+        review.push(`- CLICK PROBLEM (views below median but retention >=40% — good story, weak title/first-frame): ${clickProblems.slice(0, 2).map((r) => `"${r.title}"`).join(", ")}. Fix the title + hook packaging, not the content.`);
+      }
+      if (contentProblems.length) {
+        review.push(`- CONTENT PROBLEM (APV under 35% — viewers swipe before the payoff): ${contentProblems.slice(0, 2).map((r) => `"${r.title}"`).join(", ")}. Confirm the title promise in the first 2 sentences and deliver the payoff sooner.`);
+      }
+      if (patterns.length) {
+        const best = patterns[0];
+        const worst = patterns[patterns.length - 1];
+        review.push(`- 1 STOP: weakest title_pattern="${worst.p}" (avg ${Math.round(worst.avg).toLocaleString()} views, n=${worst.n}); 1 KEEP: "${best.p}" (avg ${Math.round(best.avg).toLocaleString()} views); 1 IMPROVE: prove the title promise in the first 1-2 sentences and end right after the payoff.`);
+      }
+      if (review.length) lines.push(`CHANNEL REVIEW (own uploads — click vs content diagnosis):\n${review.join("\n")}`);
+    }
+
     // Hook archetype winners (stored on preset_snapshot.hookStyle)
     const byStyle = new Map();
     for (const r of rows) {

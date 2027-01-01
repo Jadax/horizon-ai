@@ -492,7 +492,21 @@ async function runFullPipelineBody() {
     .eq("active", true);
   if (error) throw new Error(`Could not load niches: ${error.message}`);
 
-  for (const niche of (niches || []).slice(0, config.videosPerRun)) {
+  // Quality > quantity: a global daily cap + deterministic day-based rotation
+  // keeps total output bounded (default 3/day across 4 niches) while every
+  // niche still gets its turn over the week. Rotation is stable all day so
+  // multiple scheduler triggers top up the SAME roster instead of drifting.
+  const activeNiches = niches || [];
+  const cap = Math.max(1, Math.min(Number(config.dailyVideoCap) || 3, Number(config.videosPerRun) || 6));
+  const offset = activeNiches.length ? Math.floor(Date.now() / 86400000) % activeNiches.length : 0;
+  const rotated = [...activeNiches.slice(offset), ...activeNiches.slice(0, offset)];
+  const todaysNiches = rotated.slice(0, cap);
+  await logEvent(
+    "Scheduler",
+    `Daily roster (${todaysNiches.length}/${activeNiches.length}, cap ${cap}): ${todaysNiches.map((n) => n.niche_name).join(", ")}`
+  );
+
+  for (const niche of todaysNiches) {
     // Local-folder niches (Leo: `npm run leo:sync` processes leo_inbox/ on
     // the operator's machine, not Railway) opt out of the standard
     // RSS/Reddit topic-harvest pipeline entirely via editing_style_preset

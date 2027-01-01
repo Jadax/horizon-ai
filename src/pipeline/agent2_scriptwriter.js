@@ -6,7 +6,7 @@
 import { config } from "../config.js";
 import { logEvent } from "../supabase.js";
 import { getTitlePatternInsight } from "../lib/trendScoring.js";
-import { gradeContent } from "../lib/contentQuality.js";
+import { gradeContent, deterministicIssues } from "../lib/contentQuality.js";
 import { llmJson } from "../lib/llm.js";
 import { HOOK_TEMPLATES, NICHE_VIRAL_PATTERNS, WPM_BY_NICHE } from "../lib/viralScience.js";
 import { BANNED_WORDS } from "../lib/utils.js";
@@ -15,6 +15,90 @@ import { getNicheIntel } from "../lib/nicheIntel.js";
 import { getStrategyHints } from "../lib/strategyMemory.js";
 
 const TITLE_PATTERNS = ["curiosity_gap", "number_stakes", "contrarian_reframe", "direct_consequence", "insider_callout", "formula_curiosity", "formula_negative_assertion", "formula_case_study", "formula_niche_hack", "formula_threat"];
+
+const RETENTION_EDITOR_SYSTEM = `You are a ruthless YouTube Shorts retention editor. Read the script as a viewer who is ready to swipe away at any moment. Nothing is sacred except the facts.
+Input JSON: {title, script, language, word_range:[min,max], loop_mode, source_context, visual_plan:[{line,query,intent,overlay}]}.
+Do all of this:
+1. Mark the 3-5 weakest / boring moments (exact line, why a viewer would swipe, one-line fix).
+2. Rewrite the script tighter: cut any sentence that repeats a point, replace vague claims with concrete details ALREADY present in the script or source_context, remove filler words and throat-clearing, keep sentences short and natural spoken tone.
+3. The first 1-2 sentences must directly confirm the title's promise; keep the opening hook's meaning and emotional punch.
+4. Keep EVERY fact, name, number, date and quote identical — never invent a new fact or detail. Language must stay natural (Devanagari Hindi for "hi").
+5. Preserve the ending structure exactly: if loop_mode is true keep the final mid-sentence loop fragment; if false keep the final comment question/CTA. Do not rewrite or move the last line.
+6. Final word count MUST sit inside word_range — if cutting would drop below word_range[0], tighten words in place instead of deleting whole sentences.
+7. Re-map the SAME visual_plan beats (same order, same query/intent/overlay) onto the exact new "line" phrase from the rewritten script.
+Return JSON only: {"weak_moments":[{"line":"...","why":"...","fix":"..."}],"script":"rewritten narration","visual_plan":[{"line":"exact phrase from rewritten script","query":"...","intent":"...","overlay":"..."}]}`;
+
+/**
+ * Retention-editor pass (Prompt-8 learnings): finds the 5 weakest moments,
+ * cuts repetition/filler, replaces vague wording with details already in the
+ * source, and re-maps visual beats. Strictly fact-preserving; any validation
+ * failure returns null and the original draft is kept.
+ */
+export async function retentionPolish({ script, title, language, minWords, maxWords, loopMode, sourceContext, visualPlan, jobId }) {
+  try {
+    const res = await llmJson({
+      tier: "fast",
+      temperature: 0.15,
+      label: "retentionPolish",
+      maxTokens: 1600,
+      messages: [
+        { role: "system", content: RETENTION_EDITOR_SYSTEM },
+        {
+          role: "user",
+          content: JSON.stringify({
+            title,
+            script,
+            language,
+            word_range: [minWords, maxWords],
+            loop_mode: Boolean(loopMode),
+            source_context: String(sourceContext || "").slice(0, 1200),
+            visual_plan: (visualPlan || []).map((b) => ({ line: b.line, query: b.query, intent: b.intent, overlay: b.overlay })),
+          }),
+        },
+      ],
+    });
+    const parsed = JSON.parse(res.content || "{}");
+    const polished = String(parsed.script || "").trim();
+    if (!polished || polished === script) return null;
+    const words = polished.split(/\s+/).filter(Boolean).length;
+    // Tightening legitimately shortens: accept down to the 85% gate or 70% of
+    // the accepted draft (whichever is lower), while still blocking gutted scripts.
+    const originalWords = script.split(/\s+/).filter(Boolean).length;
+    const wordFloor = Math.min(minWords, Math.max(20, Math.round(originalWords * 0.7)));
+    if (words < wordFloor || words > maxWords) {
+      console.warn(`[retentionPolish] skipped: ${words} words outside ${wordFloor}-${maxWords}`);
+      return null;
+    }
+    const polishIssues = deterministicIssues(polished, title, language);
+    if (polishIssues.length) {
+      console.warn(`[retentionPolish] skipped: ${polishIssues.join(" | ").slice(0, 160)}`);
+      return null;
+    }
+    // Rebuild the visual plan: keep the original query/intent/overlay (safe,
+    // already QA'd for stock search) and only accept new line phrases that
+    // actually exist in the polished script.
+    const newLines = Array.isArray(parsed.visual_plan) ? parsed.visual_plan.map((b) => String(b?.line || "").trim()) : [];
+    const norm = (s) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N}']/gu, "");
+    const scriptTokens = new Set(polished.split(/\s+/).map(norm).filter(Boolean));
+    const rebuilt = (visualPlan || []).map((beat, i) => {
+      const candidate = newLines[i] || "";
+      const tokens = candidate.split(/\s+/).map(norm).filter((t) => t.length > 1);
+      const matches = tokens.length && tokens.slice(0, 2).every((t) => scriptTokens.has(t));
+      return { ...beat, line: matches ? candidate.slice(0, 180) : beat.line };
+    });
+    const matchedCount = rebuilt.filter((beat, i) => beat.line !== visualPlan[i].line).length;
+    const usablePlan = matchedCount >= Math.max(2, Math.floor(rebuilt.length / 2)) ? rebuilt : (visualPlan || []);
+    return {
+      script: polished,
+      visual_plan: usablePlan,
+      weak_moments: Array.isArray(parsed.weak_moments) ? parsed.weak_moments.slice(0, 5) : [],
+      tokens: res.tokens || 0,
+    };
+  } catch (err) {
+    console.warn(`[retentionPolish] skipped: ${String(err.message || err).slice(0, 160)}`);
+    return null;
+  }
+}
 
 function sanitizeText(text) {
   if (!text) return { text, flagged: [] };
@@ -111,7 +195,8 @@ Viewer retention is the #1 factor for the YouTube algorithm. Every line must ser
   - **R — RESOLUTION (~12-end):** explain the concrete mechanism or evidence in 2-3 escalating beats; each beat must add a NEW fact or implication, never recap.
   - **SO-WHAT (final beat):** explicitly answer "why should I care?" — snap the fact onto the viewer's own body, money, habits, beliefs, or everyday decisions in one sharp line ("which means the next time you ..."). If a fact could be told without the viewer feeling personally implicated, the so-what is missing. The loop close should carry this snap-back.
   - "story_outline" in the JSON must reflect what is actually in the script.
-- **HOOK SELECTION:** draft at least 5 different first-3-second hooks internally (different archetypes: shocking stat, outcome-first, pattern interrupt, curiosity gap, contrarian). Pick the one that works muted/on text alone and is 100% true to the script. List the 3 best in "hook_candidates" and set "hook_text" to your winner (3-6 words, ALL-CAPS-ready, no hashtags/emoji).
+- **TITLE PROMISE (mandatory):** the exact promise of the title must be confirmed in the first 1-2 spoken sentences (first 3-5 seconds) — not teased vaguely, actually addressed so a viewer instantly knows they're in the right video for the title they clicked. Then open ONE explicit question/stake that only gets answered at the end, give a new reason to keep watching at every beat, and end right after the payoff (no recap).
+- **HOOK SELECTION:** draft at least 5 different first-3-second hooks internally (different archetypes: shocking stat, outcome-first, pattern interrupt, curiosity gap, contrarian). Pick the one that works muted/on text alone and is 100% true to the script. List the 3 best in "hook_candidates" and set "hook_text" to your winner: 2-5 words (Hindi 2-4 words), ≤30 characters, ALL-CAPS-ready, no hashtags/emoji, and NOT a verbatim copy of the title — it should add the single sharpest number/contrast/curiosity word that makes the frame stop the scroll.
 - **ORIGINAL PERSPECTIVE:** at least one line must go beyond restating what happened and offer an actual take — why it matters, what it reveals, a specific implication, a judgment call. Not a generic editorial aside like "and that's crazy" — a concrete, specific point of view a viewer could disagree with.
 - **SUBSCRIBE CTA (if LOOP_MODE=false):** Fold a single natural subscribe/follow nudge into the final line or the sentence just before it — phrased as part of the narration a real person would say, never a bolted-on "smash that subscribe button." Skip it entirely if the topic's tone makes any self-reference feel forced.
 - **TONE / HUMANIZED WRITING (CRITICAL):** write like a sharp, real human creator explaining something over coffee — never like ChatGPT. Grade-7 vocabulary, simple clear sentences (one idea per sentence, mostly 6-14 words), contractions are good ("it's", "you're", "that's"). Vary sentence length; use concrete nouns and active verbs; explain any jargon in passing. NEVER use AI-tells or clichés: "Here's the thing", "Here's the kicker", "But here's where it gets wild", "It's not just X, it's Y", "mind-blowing", "game-changer", "You won't believe", "This changes everything", forced three-item lists, or back-to-back rhetorical questions. Read every sentence out loud in your head — if it sounds stiff, formal, or like a narrator reading a teleprompter, rewrite it looser and simpler.
@@ -121,7 +206,8 @@ Viewer retention is the #1 factor for the YouTube algorithm. Every line must ser
 - **EMPHASIS WORDS:** pick the 3-6 words that carry this script's value (the key number, the surprising noun, the payoff word). Each must appear verbatim in the script text. Exactly one of them is highlighted in yellow in the on-screen captions per phrase — they are the words the eye should land on, so choose words that deserve visual weight.
 - If WORD_CLIP_MODE is true: favor short, punchy, highly quotable phrases (3-6 words per beat) over flowing narration — every phrase should work standalone as a bold on-screen word/phrase card synced to the voiceover.
 - Write the script in the language specified by LANGUAGE (e.g. "en" = natural spoken English, "hi" = natural conversational Hindi in Devanagari script). Title/description/tags stay in LANGUAGE too, except tags may include common English crossover terms if that's how people actually search.
-- No hashtags, no emoji, no stage directions in the script body.
+- No hashtags, no emoji, no stage directions in the script body. Never output placeholders like "[VERIFY]", "[INSERT]" or bracketed notes — if a fact is not in the supplied sources, omit it or phrase it safely instead of marking it.
+- NARRATION ONLY: the script is spoken voiceover, no headings, no bullet points, no camera directions.
 - HUMAN DELIVERY: write punctuation for a real performer. Use a short sentence or comma for an intentional breath. Vary sentence length and emphasis naturally; never write a chain of equally weighted slogans.
 
 ## TITLE ENGINEERING — follow this reasoning process before writing the title
@@ -200,14 +286,16 @@ that actually plays. Work through these steps:
    actually search for in this niche that are embedded verbatim in the title
    (real search terms from the topic/context, never made-up ones). These
    get merged into the upload tags so the title keywords also rank as tags.
-7. GENERATE 5 title candidates (different patterns/angles) AFTER the script
-   is written; put them in "title_candidates" with a 1-10 "score" on
-   curiosity-for-the-real-hook, accuracy (the script MUST deliver the
-   promise), 30-50 char fit, and specificity. Set "title" to the highest-
-   scoring candidate and "title_pattern" to its pattern. Never pick a more
-   dramatic title the script doesn't fully pay off. If WINNING TITLE
-   STRUCTURES / PERFORMANCE HINT appear below, use them only as tiebreakers
-   when they genuinely fit this specific content.
+7. GENERATE 8-10 title candidates (different patterns/angles) AFTER the script
+   is written. Hard rules for every candidate: UNDER 60 CHARACTERS (never cut
+   off on mobile); simple words a 5th grader can read; exactly ONE clear
+   curiosity gap; use a number, a name, or one strong concrete detail where it
+   fits; the video MUST fully deliver what the title says. No stacked clauses,
+   no clickbait the script doesn't pay off. Put them in "title_candidates" with
+   a 1-10 "score" on curiosity, clarity, accuracy/delivery and ≤60-char fit.
+   Set "title" to the highest-scoring candidate and "title_pattern" to its
+   pattern. If WINNING TITLE STRUCTURES / PERFORMANCE HINT appear below, use
+   them only as tiebreakers when they genuinely fit this specific content.
 8. HASHTAGS: output "hashtags": 3-5 real searchable hashtags in priority
    order — 1-2 broad niche tags (#science, #history) and 2-3 specific topic
    tags (#tuberculosis, #biophilia), lowercase, no spaces/punctuation, never
@@ -244,7 +332,7 @@ internal, never viewer-facing.
   "loop_tail": "the final mid-sentence fragment",
   "hook_style": "one of: shocking_stat | curiosity_gap | outcome_first | pattern_interrupt | contrarian",
   "hook_candidates": ["3 strongest first-3s hook lines", "candidate 2", "candidate 3"],
-  "hook_text": "3-6 word ALL-CAPS-ready first-frame headline — winner from hook_candidates (works muted, 0.6s, never 'WATCH THIS')",
+  "hook_text": "2-5 word ALL-CAPS-ready first-frame headline (<=30 chars) — winner from hook_candidates (works muted, 0.6s, never 'WATCH THIS', not a copy of the title)",
   "emphasis_words": ["3-6", "words", "that", "carry", "the", "script's", "value"],
   "title_candidates": [{"title":"candidate title","pattern":"curiosity_gap","score":9,"why":"..."}],
   "title": "the finished title (highest-scoring title_candidate)",
@@ -472,9 +560,11 @@ export async function writeScript(niche, topic, loreContext, jobId) {
         niche: niche.niche_name,
         language,
         platforms: niche.run_platforms || config.publishPlatforms,
-        // Privacy/cyber + viral lanes get the strict grounding gate: claims
-        // must match source_context, no overgeneralized fear hooks.
-        strictGrounding: Boolean(niche.editing_style_preset?.privacyLane || niche.editing_style_preset?.viralLane),
+        // Strict grounding on EVERY lane (Prompt-7 learnings: only facts from
+        // the supplied sources; nothing fabricated to fill a beat). Specific
+        // numbers, names, quotes, dates and causal claims must be supported by
+        // source_context; common uncontroversial knowledge is still allowed.
+        strictGrounding: true,
         sourceContext: `${topic.title || ""}\n${topic.selftext || ""}`,
         hookText: out.hook_text || "",
         // Dashboard-set per-niche quality gate (editing_style_preset
@@ -567,6 +657,30 @@ export async function writeScript(niche, topic, loreContext, jobId) {
       "Agent 2",
       `⚠ Sanitizer caught banned word(s): ${[...allFlagged].join(", ")}`,
       { jobId, level: "warn" }
+    );
+  }
+
+  // Retention-editor pass: tighten the accepted script without changing facts,
+  // then re-map visual beats to the new sentences.
+  const polished = await retentionPolish({
+    script: out.script,
+    title: out.title,
+    language,
+    minWords,
+    maxWords,
+    loopMode,
+    sourceContext: [topic.title, topic.selftext, loreContext ? JSON.stringify(loreContext) : ""].filter(Boolean).join("\n"),
+    visualPlan: out.visual_plan,
+    jobId,
+  });
+  if (polished?.script) {
+    out.script = polished.script;
+    out.visual_plan = polished.visual_plan;
+    usedTokens += polished.tokens || 0;
+    await logEvent(
+      "Agent 2",
+      `Retention pass applied: ${polished.weak_moments.length} weak moment(s) tightened, ${String(out.script).split(/\s+/).length} words`,
+      { jobId }
     );
   }
 

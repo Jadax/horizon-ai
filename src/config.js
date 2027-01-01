@@ -132,6 +132,11 @@ export const config = {
   dashboardPassword: process.env.DASHBOARD_PASSWORD || "change-me",
   pipelineCron: process.env.PIPELINE_CRON || "0 3 * * *",
   videosPerRun: parseInt(process.env.VIDEOS_PER_RUN || "6", 10),
+  // Global ceiling on videos produced per day across all active niches.
+  // Niches each top out at editing_style_preset.videosPerDay (default 1) and
+  // the daily roster rotates when there are more niches than this cap — protects
+  // quality over quantity now that there are 4 active niches across 2 channels.
+  dailyVideoCap: parseInt(process.env.DAILY_VIDEO_CAP || "3", 10),
   autopilot: (process.env.AUTOPILOT || "true").toLowerCase() === "true",
   // Agent 7 auto-engagement: read + classify every fresh comment and reply to
   // questions/compliments in the channel's voice. Read-only passes still run

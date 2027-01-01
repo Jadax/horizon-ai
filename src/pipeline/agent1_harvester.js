@@ -274,7 +274,7 @@ export async function rerankCandidates(candidates, niche, jobId, intel = null) {
 - mass_curiosity: is a large Indian audience talking about / searching this RIGHT NOW? (obscure local item or old news scores low)
 - explainability: can a viewer who saw the trend but missed the story get it in 30 seconds — who, what happened, why the reaction?
 - evergreen: will people still care in the next 24-72 hours? (fast viral moments score high for this lane; dead old news scores 1-3)
-- audience_pull: would a Gen-Z Indian viewer stop scrolling, send it to a friend, or comment a take? Gossip, cricket, film, memes, viral protests, internet feuds, reality-TV storm, everyday-life outrage score high.
+- audience_pull (CLICK POTENTIAL 1-10): would a Gen-Z Indian viewer understand it in 1 second and stop scrolling? Must be extreme, specific and instantly graspable; gossip, cricket, film, memes, viral protests, internet feuds, reality-TV storms and everyday-life outrage score high; bland announcements score ≤5; 6+ required to produce.
 - factual_grounding: enough concrete detail in the supplied context (who/what/when/source) to make a truthful short WITHOUT inventing facts or reporting rumours as fact. Thin one-line items score low.
 - visualability: can the story be shown with stock/footage or bold text (celebration/event/crowd/phone/social-media vibe)? Pure abstract commentary scores low.
 - novelty: fresh — not a repeat of a story this niche already covered.
@@ -288,7 +288,7 @@ Return JSON only: {"scores":[{"index":0,"mass_curiosity":5,"explainability":5,"e
 - mass_curiosity: would a broad, all-ages audience genuinely want this explained? (niche in-jokes, local news, personal posts score low)
 - explainability: is there a real story/mechanism to teach in 45 seconds with a surprising payoff?
 - evergreen: will this still be worth watching in five years? (news cycles, drama, memes score low)
-- audience_pull: a concrete curiosity, stakes, or emotional hook for this audience.
+- audience_pull (CLICK POTENTIAL 1-10): would a viewer understand the idea in 1 second and click? The concept must be extreme, specific and instantly graspable; bland/abstract/textbook ideas score ≤5; only 6+ deserves production. A title-like idea that needs explaining to sound interesting scores low.
 - factual_grounding: enough verifiable detail to make a truthful short without filling gaps.
 - visualability: can a viewer SEE specific people, objects, actions, locations, or a truthful simple metaphor for most of the story? Broad mood-only visuals score low.
 - novelty: not an obvious repeat or generic update.
@@ -346,12 +346,16 @@ Return JSON only: {"scores":[{"index":0,"mass_curiosity":5,"explainability":5,"e
             const contextLen = String(candidate.selftext || "").trim().length;
             const grounded = (viral || privacy) && contextLen < 60 ? Math.min(num(score.factual_grounding), 5) : num(score.factual_grounding);
             const visual = num(score.visualability);
-            const production = num(score.audience_pull) + grounded + visual + num(score.novelty);
+            const audiencePull = num(score.audience_pull);
+            const production = audiencePull + grounded + visual + num(score.novelty);
             const rpmPotential = num(score.rpm_potential);
             // A factually thin or unshowable story cannot enter the autopilot
             // pipeline, however attractive its raw trend score. Viral-lane
             // news snippets are shorter, so grounding bar is 6 instead of 7.
-            const eligible = viral ? (grounded >= 6 && visual >= 6 && production >= 24) : (grounded >= 7 && visual >= 7 && production >= 26);
+            // Click-potential gate: bland ideas that need explaining (<6) are
+            // dropped even if factually solid — quality over quantity.
+            const eligible = (viral ? (grounded >= 6 && visual >= 6 && production >= 24) : (grounded >= 7 && visual >= 7 && production >= 26))
+                && audiencePull >= 6;
             // High-RPM advertiser-value lens adds 15% weight for monetizable
             // verticals (finance/AI/software/business/health/education) on top
             // of curiosity and production readiness. Viral lane swaps the

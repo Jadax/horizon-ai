@@ -70,6 +70,8 @@ against top creators in this niche" — NOT hypothetical perfection. A script
 with a concrete pattern-interrupt hook, specific facts, a clear arc, and
 natural spoken language belongs in the 80s.
 
+TITLE PROMISE CHECK: the exact promise of the title must be confirmed in the first 1-2 sentences (first 3-5 seconds). If the opening does not deliver or clearly address the title's promise, add a blocking_issue. The script must end immediately after the payoff (no recap, no trailing summary).
+
 Report three separate lists:
 - "blocking_issues": ONLY defects that must prevent publishing (fabricated facts,
   incoherent narrative, title not delivered by script, policy-risky content).
@@ -86,14 +88,19 @@ Report three separate lists:
 Return JSON only:
 {"scores":{"hook_strength":0,"pattern_interrupt_frequency":0,"narrative_flow":0,"information_density":0,"emotional_curve":0,"platform_fit":0,"viral_potential":0},"total":0,"blocking_issues":[],"improvements":[],"viral_boosters":[],"revision_notes":[{"line":"...","required_change":"..."}],"passed":false}`;
 
-function deterministicIssues(script, title, language = "en") {
+export function deterministicIssues(script, title, language = "en") {
   const issues = [];
   const words = String(script || "").trim().split(/\s+/).filter(Boolean);
   if (words.length < 20) issues.push(`Script has only ${words.length} words — too short for engagement`);
   const banned = BANNED_WORDS.filter((word) => String(script).toLowerCase().includes(word.toLowerCase()));
   if (banned.length) issues.push(`Banned language: ${banned.slice(0, 5).join(", ")}`);
   if (!String(title || "").trim()) issues.push("Title is missing");
-  if (String(title || "").length > 100) issues.push("Title exceeds 100 characters");
+  // Mobile feeds cut titles off around 60 chars — shorter forces one clear
+  // curiosity gap instead of stacking clauses.
+  if (String(title || "").length > 60) issues.push("Title exceeds 60 characters (mobile feed truncates)");
+  if (String(script || "").includes("[VERIFY]") || String(title || "").includes("[VERIFY]")) {
+    issues.push("Unverified placeholder [VERIFY] left in script/title — remove or omit the uncertain fact");
+  }
 
   // Hindi output must be real, correctly encoded Devanagari — mojibake
   // ("à¤…"), Romanized Hindi ("kaise hota hai"), or English-only drift should
@@ -155,7 +162,7 @@ export async function gradeContent({ script, title, niche, language = "en", plat
     messages: [
       { role: "system", content: CRITIC_SYSTEM
         + (language === "hi" ? `\n\nHINDI LANGUAGE GATE (mandatory for language="hi"): the script/title must be natural, grammatical Hindi in Devanagari with correct spelling and matras. Flag to blocking_issues any spelling/matra mistake, broken machine-translated Hindi, Romanized Hindi sentences, or full English sentences. Common English loanwords Indians actually use (AI, UPI, मीम, रिएक्शन, ट्रोल, वायरल) are fine. Also flag any defamation/rumour presented as proven fact, body-shaming, communal angle, or private/underage person named — those must be phrased as attributed reports or removed.` : "")
-        + (strictGrounding ? `\n\nSTRICT GROUNDING GATE (mandatory for this lane): compare every specific factual claim in the title, hook_text and script (names, products, numbers, dates, behaviors, causes, "was caught sending", "logged your", "tracks you", "clones pages") against source_context. Any specific claim NOT supported by source_context or universally true general safety guidance must go into blocking_issues. Flag overgeneralizations ("every X is tracking you", "all apps steal...") when the source only describes a specific case or general risk. Flag fear-mongering, absolute guarantees ("100% safe", "vanish in seconds"), and accusations against a named company/product not stated in source_context. Keep the story accurate: it must be true to source_context, not a scarier invented version.` : "") },
+        + (strictGrounding ? `\n\nSTRICT GROUNDING GATE (mandatory): compare every specific factual claim in the title, hook_text and script (names, products, numbers, percentages, dollar figures, dates, studies, quotes, behaviors, causes, "was caught sending", "logged your", "tracks you", "clones pages") against source_context. Any SPECIFIC detail not supported by source_context and not simple common knowledge must go into blocking_issues — this includes invented statistics, fake quotes, named studies, and made-up causal links. Convert vague or unverifiable specifics into a truthful general statement already supported by source_context instead. Flag overgeneralizations ("every X is tracking you", "all apps steal...") when the source only describes a specific case or general risk. Flag fear-mongering, absolute guarantees ("100% safe", "vanish in seconds"), and accusations against a named company/product not stated in source_context. Keep the story accurate to source_context, not a more dramatic invented version.` : "") },
       { role: "user", content: JSON.stringify({ niche, language, platforms, title, script, hook_text: hookText || undefined, source_context: strictGrounding ? String(sourceContext || "").slice(0, 1800) : undefined, strict_grounding: strictGrounding || undefined }) },
     ],
   });

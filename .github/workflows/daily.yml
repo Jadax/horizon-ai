@@ -58,6 +58,7 @@ jobs:
           PUBLISH_IMMEDIATELY: "true"
           PUBLISH_PLATFORMS: youtube
           VIDEOS_PER_RUN: "6"
+          DAILY_VIDEO_CAP: "3"
           CONTENT_QUALITY_THRESHOLD: "78"
           SUBTITLE_SYNC_PRECISION_MS: "50"
           AUTO_ENGAGE: "true"
